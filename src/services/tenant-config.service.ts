@@ -115,6 +115,16 @@ export interface AiRemediationConfig {
    * Off (false) by default.
    */
   fullQCDefault: boolean;
+  /**
+   * EPUB-from-certified-PDF (ninja-backend #904): tenant default for a PDF
+   * job's "Also produce accessible EPUB" flag. Off by default.
+   */
+  epubFromPdfDefault: boolean;
+  /**
+   * Whether an EPUB built from a certified PDF needs a Team Leader's
+   * release before delivery. On by default; a tenant can turn it off.
+   */
+  epubTlReleaseRequired: boolean;
 }
 
 /**
@@ -264,7 +274,7 @@ class TenantConfigService {
       // Matches the backend's own DEFAULT_AI_REMEDIATION_CONFIG for these
       // five fields, so a 403 (non-admin) or network failure still renders
       // something sensible rather than leaving the section blank.
-      return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false };
+      return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true };
     }
   }
 

@@ -64,7 +64,7 @@ function mockAxes4Config(overrides?: Partial<Axes4Config>): Axes4Config {
 }
 
 function mockAiRemediationConfig(overrides?: Partial<AiRemediationConfig>): AiRemediationConfig {
-  return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, ...overrides };
+  return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true, ...overrides };
 }
 
 function mockComplianceConfig(overrides?: Partial<ComplianceConfig>): ComplianceConfig {
@@ -225,6 +225,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: false,
         fullQCDefault: false,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
       });
     });
   });
@@ -291,6 +293,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         fullAutoModeDefault: true,
         autoEscalateOnStallDefault: false,
         fullQCDefault: false,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
       });
     });
   });
@@ -339,6 +343,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: true,
         fullQCDefault: false,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
       });
     });
   });
@@ -387,6 +393,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: false,
         fullQCDefault: true,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
       });
     });
   });
@@ -400,6 +408,57 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     expect(saveButton).toBeDisabled();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Full QC' }));
+    expect(saveButton).not.toBeDisabled();
+  });
+  it.each([
+    ['Also produce accessible EPUB', 'epubFromPdfDefault', false],
+    ['Team Leader release required for EPUBs', 'epubTlReleaseRequired', true],
+  ] as const)('is read-only (disabled) for a non-admin, reflecting the loaded "%s" default', async (name, field, loaded) => {
+    setCurrentUser({ role: 'OPERATOR' });
+    mockService.getAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ [field]: !loaded }));
+
+    render(<TenantWorkflowSettings />);
+
+    const checkbox = await screen.findByRole('checkbox', { name }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(!loaded);
+    expect(checkbox).toBeDisabled();
+  });
+
+  it('is editable for an ADMIN, and saves both EPUB defaults together with the other AI remediation fields', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    mockService.updateAiRemediationConfig.mockResolvedValue(
+      mockAiRemediationConfig({ epubFromPdfDefault: true, epubTlReleaseRequired: false }),
+    );
+
+    render(<TenantWorkflowSettings />);
+
+    const produce = await screen.findByRole('checkbox', { name: 'Also produce accessible EPUB' }) as HTMLInputElement;
+    const release = screen.getByRole('checkbox', { name: 'Team Leader release required for EPUBs' }) as HTMLInputElement;
+    expect(produce.checked).toBe(false);
+    expect(release.checked).toBe(true);
+
+    fireEvent.click(produce);
+    fireEvent.click(release);
+    fireEvent.click(screen.getByRole('button', { name: /Save PDF AI Remediation Settings/ }));
+
+    await waitFor(() => {
+      expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith(expect.objectContaining({
+        fullQCDefault: false,
+        epubFromPdfDefault: true,
+        epubTlReleaseRequired: false,
+      }));
+    });
+  });
+
+  it('enables the Save button when only an EPUB default differs from the saved value', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+
+    render(<TenantWorkflowSettings />);
+
+    const saveButton = await screen.findByRole('button', { name: /Save PDF AI Remediation Settings/ });
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Team Leader release required for EPUBs' }));
     expect(saveButton).not.toBeDisabled();
   });
 });

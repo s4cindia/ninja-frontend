@@ -106,6 +106,30 @@ export interface JobSettingsResponse {
    * structure tags" mode on PdfAuditResultsPage.
    */
   fullQC: JobSettingOverride;
+  /**
+   * "Also produce accessible EPUB" (EPUB-from-certified-PDF, ninja-backend
+   * #904). Editable any time after upload via PATCH /settings/epub, which a
+   * Team Leader can also use. Optional so an older backend still type-checks.
+   */
+  produceAccessibleEpub?: JobSettingOverride;
+  /** Publisher-supplied EPUB ISBN-13, stored as 13 bare digits; null when not set. */
+  epubIsbn?: string | null;
+}
+
+/**
+ * PATCH body for /pdf/:jobId/settings/epub. Omitted fields are untouched;
+ * produceAccessibleEpub null = back to the tenant default; epubIsbn null or
+ * "" clears it. The backend validates the ISBN (400 INVALID_EPUB_ISBN).
+ */
+export interface UpdateJobEpubSettingsBody {
+  produceAccessibleEpub?: boolean | null;
+  epubIsbn?: string | null;
+}
+
+/** PATCH /pdf/:jobId/settings/epub response: just the two EPUB fields. */
+export interface JobEpubSettingsResponse {
+  produceAccessibleEpub: JobSettingOverride;
+  epubIsbn: string | null;
 }
 
 /**

@@ -15,15 +15,19 @@
  * change it afterward. Each is a three-state control (On / Off / use the
  * tenant default), since `null` ("inherit") is a real, distinct state here,
  * not just a fallback for a missing boolean.
+ *
+ * EPUB-from-certified-PDF: "Also produce accessible EPUB" (same three-state
+ * control) and the EPUB ISBN, saved through PATCH /settings/epub.
  */
 
 import { useState } from 'react';
 import toast from 'react-hot-toast';
 import { FileText, Loader2, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
-import { useJobSettings, useUpdateJobSettings } from '@/hooks/useAutoMode';
+import { useJobSettings, useUpdateJobEpubSettings, useUpdateJobSettings } from '@/hooks/useAutoMode';
 import { getErrorMessage } from '@/services/api';
-import type { JobSettingOverride } from '@/types/pdfAutoMode.types';
+import { normalizeIsbn13 } from '@/utils/isbn';
+import type { JobSettingOverride, UpdateJobEpubSettingsBody } from '@/types/pdfAutoMode.types';
 
 interface JobSettingsMenuProps {
   jobId?: string;
@@ -78,19 +82,86 @@ function OverrideRow({
   );
 }
 
+/**
+ * EPUB ISBN editor. The draft starts from the saved value each time the
+ * menu opens (the menu unmounts on close). Typos are flagged here; the
+ * backend's own ISBN-13 check is the real one.
+ */
+function EpubIsbnRow({
+  saved,
+  disabled,
+  onSave,
+}: {
+  saved: string | null;
+  disabled: boolean;
+  onSave: (value: string | null) => void;
+}) {
+  const [draft, setDraft] = useState(saved ?? '');
+  const trimmed = draft.trim();
+  const normalized = trimmed ? normalizeIsbn13(trimmed) : null;
+  const invalid = trimmed !== '' && normalized === null;
+  const unchanged = (normalized ?? (trimmed === '' ? null : trimmed)) === saved;
+
+  return (
+    <div className="px-3 py-2">
+      <label htmlFor="job-settings-epub-isbn" className="block text-xs font-medium text-gray-600 mb-1">
+        EPUB ISBN
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="job-settings-epub-isbn"
+          type="text"
+          inputMode="numeric"
+          value={draft}
+          disabled={disabled}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder="978…"
+          aria-invalid={invalid}
+          aria-describedby="job-settings-epub-isbn-help"
+          className="min-w-0 flex-1 px-2 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50"
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || invalid || unchanged}
+          onClick={() => onSave(normalized)}
+        >
+          Save
+        </Button>
+      </div>
+      <p
+        id="job-settings-epub-isbn-help"
+        className={`mt-1 text-xs ${invalid ? 'text-red-600' : 'text-gray-500'}`}
+      >
+        {invalid
+          ? 'Not a valid ISBN-13 (978/979 prefix, correct check digit).'
+          : 'The EPUB edition’s own ISBN from the publisher. Delivery is blocked until it is set.'}
+      </p>
+    </div>
+  );
+}
+
 export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle }: JobSettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const jobSettingsQuery = useJobSettings(jobId, { enabled: open });
   const updateJobSettings = useUpdateJobSettings(jobId);
+  const updateEpubSettings = useUpdateJobEpubSettings(jobId);
 
   const settings = jobSettingsQuery.data;
-  const updating = updateJobSettings.isPending;
+  const updating = updateJobSettings.isPending || updateEpubSettings.isPending;
 
   const handleOverrideChange = (field: 'fullAutoMode' | 'autoEscalateOnStall', value: boolean | null) => {
     updateJobSettings.mutate(
       { [field]: value },
       { onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update job settings') }
     );
+  };
+
+  const handleEpubChange = (updates: UpdateJobEpubSettingsBody, success?: string) => {
+    updateEpubSettings.mutate(updates, {
+      onSuccess: () => { if (success) toast.success(success); },
+      onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update EPUB settings'),
+    });
   };
 
   return (
@@ -142,6 +213,25 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
                 disabled={updating}
                 onChange={(value) => handleOverrideChange('autoEscalateOnStall', value)}
               />
+              {settings.produceAccessibleEpub && (
+                <>
+                  <div className="px-3 py-2 border-t border-b border-gray-100 mt-1">
+                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Accessible EPUB</p>
+                  </div>
+                  <OverrideRow
+                    id="job-settings-produce-accessible-epub"
+                    label="Also produce accessible EPUB"
+                    setting={settings.produceAccessibleEpub}
+                    disabled={updating}
+                    onChange={(value) => handleEpubChange({ produceAccessibleEpub: value })}
+                  />
+                  <EpubIsbnRow
+                    saved={settings.epubIsbn ?? null}
+                    disabled={updating}
+                    onSave={(value) => handleEpubChange({ epubIsbn: value }, value ? 'EPUB ISBN saved' : 'EPUB ISBN cleared')}
+                  />
+                </>
+              )}
             </>
           )}
 
