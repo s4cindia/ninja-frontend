@@ -34,6 +34,7 @@ import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { Dialog, DialogContent } from '@/components/ui/Dialog';
 import { MatterhornSummary } from '@/components/pdf/MatterhornSummary';
 import { PacReportModal } from '@/components/pdf/PacReportModal';
+import { AcrobatReportModal } from '@/components/pdf/AcrobatReportModal';
 import { PdfPageNavigator } from '@/components/pdf/PdfPageNavigator';
 import { PdfPreviewPanel } from '@/components/pdf/PdfPreviewPanel';
 import { PdfStatsCards } from '@/components/pdf/PdfStatsCards';
@@ -568,6 +569,7 @@ export const PdfAuditResultsPage: React.FC = () => {
   const [isRetryingAutoTag, setIsRetryingAutoTag] = useState(false);
   const [isReRunningAudit, setIsReRunningAudit] = useState(false);
   const [showPacReport, setShowPacReport] = useState(false);
+  const [showAcrobatReport, setShowAcrobatReport] = useState(false);
   const [showApplyAllPanel, setShowApplyAllPanel] = useState(false);
   const [showApplyFailureReport, setShowApplyFailureReport] = useState(false);
   const [showHandoffNoteModal, setShowHandoffNoteModal] = useState(false);
@@ -1940,6 +1942,14 @@ export const PdfAuditResultsPage: React.FC = () => {
               <FileText className="h-4 w-4 mr-1" />
               PAC Report
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowAcrobatReport(true)}
+            >
+              <FileText className="h-4 w-4 mr-1" />
+              Acrobat Report
+            </Button>
           </div>
 
         </div>
@@ -2488,6 +2498,19 @@ export const PdfAuditResultsPage: React.FC = () => {
         jobId={jobId!}
         onGenerated={() => setJobFlags(prev => ({ acrGenerated: prev?.acrGenerated ?? false, pacReportGenerated: true, lastReauditAt: prev?.lastReauditAt }))}
         isOwner={auditResult?.isOwner ?? false}
+      />
+
+      <AcrobatReportModal
+        isOpen={showAcrobatReport}
+        onClose={() => setShowAcrobatReport(false)}
+        jobId={jobId!}
+        // Owner, ADMIN or a Team Leader may try; the backend narrows a Team
+        // Leader to the owner's own (authorizeJobForTeamLeaderAction).
+        canManage={
+          (auditResult?.isOwner ?? false)
+          || currentUser?.role === 'ADMIN'
+          || (currentUser?.teamMemberships?.some((m) => m.teamRole === 'TEAM_LEADER') ?? false)
+        }
       />
 
       <ApplyFailureReportModal
