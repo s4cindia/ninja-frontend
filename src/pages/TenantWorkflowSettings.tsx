@@ -46,6 +46,8 @@ export const TenantWorkflowSettings: React.FC = () => {
   const [fullAutoModeDefault, setFullAutoModeDefault] = useState(false);
   const [autoEscalateOnStallDefault, setAutoEscalateOnStallDefault] = useState(false);
   const [fullQCDefault, setFullQCDefault] = useState(false);
+  const [epubFromPdfDefault, setEpubFromPdfDefault] = useState(false);
+  const [epubTlReleaseRequired, setEpubTlReleaseRequired] = useState(true);
   const [savingAiRemediation, setSavingAiRemediation] = useState(false);
 
   // Form state — compliance tenant toggle. Readable by everyone, but only
@@ -96,6 +98,8 @@ export const TenantWorkflowSettings: React.FC = () => {
       setFullAutoModeDefault(currentAiRemediationConfig.fullAutoModeDefault);
       setAutoEscalateOnStallDefault(currentAiRemediationConfig.autoEscalateOnStallDefault);
       setFullQCDefault(currentAiRemediationConfig.fullQCDefault);
+      setEpubFromPdfDefault(currentAiRemediationConfig.epubFromPdfDefault ?? false);
+      setEpubTlReleaseRequired(currentAiRemediationConfig.epubTlReleaseRequired ?? true);
       setComplianceConfig(currentComplianceConfig);
       setAcrRequired(currentComplianceConfig.acrRequired);
 
@@ -217,7 +221,7 @@ export const TenantWorkflowSettings: React.FC = () => {
   const handleSaveAiRemediationConfig = async () => {
     try {
       setSavingAiRemediation(true);
-      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, colorContrastMode, linkTextMode, bookmarkMode, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault });
+      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, colorContrastMode, linkTextMode, bookmarkMode, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault, epubFromPdfDefault, epubTlReleaseRequired });
       setAiRemediationConfig(updated);
       setAltTextMode(updated.altTextMode);
       setColorContrastMode(updated.colorContrastMode);
@@ -226,6 +230,8 @@ export const TenantWorkflowSettings: React.FC = () => {
       setFullAutoModeDefault(updated.fullAutoModeDefault);
       setAutoEscalateOnStallDefault(updated.autoEscalateOnStallDefault);
       setFullQCDefault(updated.fullQCDefault);
+      setEpubFromPdfDefault(updated.epubFromPdfDefault ?? false);
+      setEpubTlReleaseRequired(updated.epubTlReleaseRequired ?? true);
       toast.success('PDF AI remediation settings saved!', { duration: 3000, icon: '✅' });
     } catch (err: unknown) {
       const errorMessage = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
@@ -868,6 +874,54 @@ export const TenantWorkflowSettings: React.FC = () => {
           </div>
         </div>
 
+        <div className="border-t border-gray-200 pt-5">
+          <div className="flex items-center justify-between">
+            <div className="flex-1">
+              <h4 className="text-sm font-medium text-gray-700">Also produce accessible EPUB</h4>
+              <p className="mt-1 text-xs text-gray-500">
+                When on, new PDF jobs also get an accessible EPUB, built from the PDF once it is
+                remediated and certified. The checkbox on the PDF upload page, or the job's
+                Settings menu, overrides this per file. Off by default.
+              </p>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer ml-4">
+              <input
+                type="checkbox"
+                aria-label="Also produce accessible EPUB"
+                className="sr-only peer"
+                checked={epubFromPdfDefault}
+                disabled={!isAdmin || savingAiRemediation}
+                onChange={(e) => setEpubFromPdfDefault(e.target.checked)}
+              />
+              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+            </label>
+          </div>
+        </div>
+
+        <div className="border-t border-gray-200 pt-5">
+          <div className="flex items-center justify-between">
+            <div className="flex-1">
+              <h4 className="text-sm font-medium text-gray-700">Team Leader release required for EPUBs</h4>
+              <p className="mt-1 text-xs text-gray-500">
+                When on, an EPUB built from a certified PDF can't be delivered until a Team Leader
+                releases it, and the releaser must be someone other than the person who certified
+                the PDF. On by default.
+              </p>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer ml-4">
+              <input
+                type="checkbox"
+                aria-label="Team Leader release required for EPUBs"
+                className="sr-only peer"
+                checked={epubTlReleaseRequired}
+                disabled={!isAdmin || savingAiRemediation}
+                onChange={(e) => setEpubTlReleaseRequired(e.target.checked)}
+              />
+              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+            </label>
+          </div>
+        </div>
+
         {isAdmin && (
           <div className="flex justify-end pt-1">
             <Button
@@ -880,7 +934,9 @@ export const TenantWorkflowSettings: React.FC = () => {
                   bookmarkMode === (aiRemediationConfig?.bookmarkMode ?? 'guidance-only') &&
                   fullAutoModeDefault === (aiRemediationConfig?.fullAutoModeDefault ?? false) &&
                   autoEscalateOnStallDefault === (aiRemediationConfig?.autoEscalateOnStallDefault ?? false) &&
-                  fullQCDefault === (aiRemediationConfig?.fullQCDefault ?? false))
+                  fullQCDefault === (aiRemediationConfig?.fullQCDefault ?? false) &&
+                  epubFromPdfDefault === (aiRemediationConfig?.epubFromPdfDefault ?? false) &&
+                  epubTlReleaseRequired === (aiRemediationConfig?.epubTlReleaseRequired ?? true))
               }
             >
               {savingAiRemediation ? (

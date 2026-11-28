@@ -461,6 +461,8 @@ describe('TenantConfigService', () => {
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: false,
         fullQCDefault: false,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
       });
 
       consoleErrorSpy.mockRestore();
