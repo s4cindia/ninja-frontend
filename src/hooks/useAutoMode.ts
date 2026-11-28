@@ -8,7 +8,7 @@ import type { StartAutoModeOverrides } from '@/services/pdfAutoMode.service';
 import { pdfRemediationService } from '@/services/pdf-remediation.service';
 import { msBetween } from '@/utils/pdfPhaseStepper';
 import type { RemediationHistoryRun, RemediationHistoryEvent } from '@/types/pdf-remediation.types';
-import type { UpdateJobSettingsBody } from '@/types/pdfAutoMode.types';
+import type { JobSettingsResponse, UpdateJobEpubSettingsBody, UpdateJobSettingsBody } from '@/types/pdfAutoMode.types';
 
 export type { StartAutoModeOverrides };
 
@@ -232,6 +232,20 @@ export function useUpdateJobSettings(jobId: string | undefined) {
     mutationFn: (updates: UpdateJobSettingsBody) => pdfAutoModeService.updateJobSettings(jobId!, updates),
     onSuccess: (updated) => {
       if (jobId) queryClient.setQueryData(JOB_SETTINGS_KEY(jobId), updated);
+    },
+  });
+}
+
+/** PATCH /settings/epub; merges the two EPUB fields into the cached job settings. */
+export function useUpdateJobEpubSettings(jobId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (updates: UpdateJobEpubSettingsBody) => pdfAutoModeService.updateJobEpubSettings(jobId!, updates),
+    onSuccess: (updated) => {
+      if (!jobId) return;
+      queryClient.setQueryData<JobSettingsResponse>(JOB_SETTINGS_KEY(jobId), (prev) =>
+        prev ? { ...prev, ...updated } : prev,
+      );
     },
   });
 }

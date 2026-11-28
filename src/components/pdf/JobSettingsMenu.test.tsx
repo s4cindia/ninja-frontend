@@ -6,7 +6,7 @@ import { JobSettingsMenu } from './JobSettingsMenu';
 import { pdfAutoModeService } from '@/services/pdfAutoMode.service';
 
 vi.mock('@/services/pdfAutoMode.service', () => ({
-  pdfAutoModeService: { getJobSettings: vi.fn(), updateJobSettings: vi.fn() },
+  pdfAutoModeService: { getJobSettings: vi.fn(), updateJobSettings: vi.fn(), updateJobEpubSettings: vi.fn() },
 }));
 
 vi.mock('react-hot-toast', () => ({
@@ -137,5 +137,85 @@ describe('JobSettingsMenu', () => {
 
     expect(screen.queryByLabelText('Full Auto Mode')).not.toBeInTheDocument();
     expect(mockService.getJobSettings).not.toHaveBeenCalled();
+  });
+
+  describe('Accessible EPUB section', () => {
+    // Synthetic, checksum-valid ISBN-13s only (public repo).
+    const ISBN_A = '9780306406157';
+    const ISBN_B = '9781861972712';
+    const epub = (override: boolean | null = null, epubIsbn: string | null = null) => ({
+      produceAccessibleEpub: { override, tenantDefault: false, effective: override ?? false },
+      epubIsbn,
+    });
+
+    async function openWith(data: object) {
+      mockService.getJobSettings.mockResolvedValue({ ...settings(), ...data });
+      renderMenu();
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      return screen.findByLabelText('Also produce accessible EPUB');
+    }
+
+    it('is hidden when the backend does not report the EPUB fields', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      renderMenu();
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      await screen.findByLabelText('Full Auto Mode');
+      expect(screen.queryByLabelText('Also produce accessible EPUB')).not.toBeInTheDocument();
+      expect(screen.queryByLabelText('EPUB ISBN')).not.toBeInTheDocument();
+    });
+
+    it('shows the flag and saved ISBN, and turns the flag on through PATCH /settings/epub', async () => {
+      mockService.updateJobEpubSettings.mockResolvedValue(epub(true, ISBN_A));
+      const select = await openWith(epub(null, ISBN_A));
+      expect(select).toHaveValue('inherit');
+      expect(screen.getByLabelText('EPUB ISBN')).toHaveValue(ISBN_A);
+
+      fireEvent.change(select, { target: { value: 'on' } });
+
+      await waitFor(() => expect(mockService.updateJobEpubSettings).toHaveBeenCalledWith('job-1', { produceAccessibleEpub: true }));
+      expect(mockService.updateJobSettings).not.toHaveBeenCalled();
+      await waitFor(() => expect(select).toHaveValue('on'));
+    });
+
+    it('saves a pasted ISBN as its 13 bare digits', async () => {
+      mockService.updateJobEpubSettings.mockResolvedValue(epub(null, ISBN_B));
+      await openWith(epub());
+      const input = screen.getByLabelText('EPUB ISBN');
+      const save = screen.getByRole('button', { name: 'Save' });
+      expect(save).toBeDisabled();
+
+      fireEvent.change(input, { target: { value: 'ISBN 978-1-86197-271-2' } });
+      fireEvent.click(save);
+
+      await waitFor(() => expect(mockService.updateJobEpubSettings).toHaveBeenCalledWith('job-1', { epubIsbn: ISBN_B }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('EPUB ISBN saved'));
+    });
+
+    it('flags an ISBN with a wrong check digit and does not send it', async () => {
+      await openWith(epub());
+      fireEvent.change(screen.getByLabelText('EPUB ISBN'), { target: { value: '9780306406158' } });
+
+      expect(screen.getByLabelText('EPUB ISBN')).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByText(/Not a valid ISBN-13/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      expect(mockService.updateJobEpubSettings).not.toHaveBeenCalled();
+    });
+
+    it('clears a saved ISBN by sending null', async () => {
+      mockService.updateJobEpubSettings.mockResolvedValue(epub());
+      await openWith(epub(null, ISBN_A));
+      fireEvent.change(screen.getByLabelText('EPUB ISBN'), { target: { value: '' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+      await waitFor(() => expect(mockService.updateJobEpubSettings).toHaveBeenCalledWith('job-1', { epubIsbn: null }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('EPUB ISBN cleared'));
+    });
+
+    it('shows the server error when the EPUB update is refused', async () => {
+      mockService.updateJobEpubSettings.mockRejectedValue(new Error('Forbidden'));
+      const select = await openWith(epub());
+      fireEvent.change(select, { target: { value: 'off' } });
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    });
   });
 });
