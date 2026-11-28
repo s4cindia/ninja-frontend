@@ -515,6 +515,80 @@ describe('DocumentUploader upload progress', () => {
     );
   });
 
+  // Synthetic, checksum-valid ISBN-13s only (public repo).
+  it('threads produceAccessibleEpub and epubIsbn into the direct-upload extra fields', async () => {
+    mockUploadService.uploadFile.mockResolvedValue({
+      uploadMethod: 'direct',
+      jobId: 'job-998',
+    } as Awaited<ReturnType<typeof uploadService.uploadFile>>);
+
+    render(
+      <DocumentUploader
+        acceptedFileTypes={['pdf']}
+        endpoints={{ pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } }}
+        produceAccessibleEpub={true}
+        epubIsbn="9780306406157"
+        onJobCreated={vi.fn()}
+      />
+    );
+
+    await selectFileAndStartUpload(pdfFile('epub-flag.pdf', 1024));
+
+    await waitFor(() => expect(mockUploadService.uploadFile).toHaveBeenCalled());
+    expect(mockUploadService.uploadFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      '/pdf/audit-upload',
+      { produceAccessibleEpub: 'true', epubIsbn: '9780306406157' }
+    );
+  });
+
+  it('includes produceAccessibleEpub (JSON boolean) and epubIsbn in the auditFile body for the presigned-S3 path', async () => {
+    mockUploadService.uploadFile.mockResolvedValue({
+      uploadMethod: 's3',
+      fileId: 'file-126',
+      fileKey: 'file-126',
+    } as Awaited<ReturnType<typeof uploadService.uploadFile>>);
+    mockApiPost.mockResolvedValue({ data: { data: { jobId: 'job-558' } } });
+
+    render(
+      <DocumentUploader
+        acceptedFileTypes={['pdf']}
+        endpoints={{ pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } }}
+        produceAccessibleEpub={true}
+        epubIsbn="9781861972712"
+        onJobCreated={vi.fn()}
+      />
+    );
+
+    await selectFileAndStartUpload(pdfFile('epub-flag-s3.pdf', 1024));
+
+    await waitFor(() =>
+      expect(mockApiPost).toHaveBeenCalledWith('/pdf/audit-file', {
+        fileId: 'file-126',
+        produceAccessibleEpub: true,
+        epubIsbn: '9781861972712',
+      })
+    );
+  });
+
+  it('does not start the upload while uploadBlockedReason is set, and shows the reason', async () => {
+    render(
+      <DocumentUploader
+        acceptedFileTypes={['pdf']}
+        endpoints={{ pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } }}
+        uploadBlockedReason="Fix the EPUB ISBN (or clear it) to upload."
+        onJobCreated={vi.fn()}
+      />
+    );
+
+    await selectFileAndStartUpload(pdfFile('blocked.pdf', 1024));
+
+    expect(screen.getByRole('button', { name: 'Start Accessibility Audit' })).toBeDisabled();
+    expect(screen.getByText('Fix the EPUB ISBN (or clear it) to upload.')).toBeInTheDocument();
+    expect(mockUploadService.uploadFile).not.toHaveBeenCalled();
+  });
+
   it('shows the backend error message (not axios\'s generic status-code text) when the upload is rejected, e.g. NOT_TEAM_LEADER_OF_EXECUTIVE', async () => {
     mockUploadService.uploadFile.mockRejectedValue({
       isAxiosError: true,
