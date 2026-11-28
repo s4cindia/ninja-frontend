@@ -589,6 +589,44 @@ describe('DocumentUploader upload progress', () => {
     expect(mockUploadService.uploadFile).not.toHaveBeenCalled();
   });
 
+  it('with the workflow enabled, shows the block reason instead of the "Starting agentic workflow" spinner, and auto-uploads once it clears', async () => {
+    mockTenantConfig.getWorkflowConfig.mockResolvedValue({ enabled: true } as Awaited<ReturnType<typeof tenantConfigService.getWorkflowConfig>>);
+    mockUploadService.uploadFile.mockResolvedValue({
+      uploadMethod: 'direct',
+      jobId: 'job-999',
+    } as Awaited<ReturnType<typeof uploadService.uploadFile>>);
+    const props = {
+      acceptedFileTypes: ['pdf'] as ('pdf' | 'epub')[],
+      endpoints: { pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } },
+      produceAccessibleEpub: true,
+      onJobCreated: vi.fn(),
+    };
+
+    // The page sends no epubIsbn while the field holds a typo, plus the reason.
+    const { rerender } = render(
+      <DocumentUploader {...props} uploadBlockedReason="Fix the EPUB ISBN (or clear it) to upload." />
+    );
+    await waitFor(() => expect(mockTenantConfig.getWorkflowConfig).toHaveBeenCalled());
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [pdfFile('blocked-workflow.pdf', 1024)] } });
+
+    expect(await screen.findByText('Fix the EPUB ISBN (or clear it) to upload.')).toBeInTheDocument();
+    expect(screen.queryByText(/Starting agentic workflow/)).not.toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 700)); // past the 500 ms auto-upload delay
+    expect(mockUploadService.uploadFile).not.toHaveBeenCalled();
+
+    // ISBN fixed: the reason goes and the held auto-upload starts.
+    rerender(<DocumentUploader {...props} epubIsbn="9780306406157" />);
+
+    await waitFor(() => expect(mockUploadService.uploadFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      '/pdf/audit-upload',
+      { produceAccessibleEpub: 'true', epubIsbn: '9780306406157' }
+    ));
+    expect(screen.queryByText('Fix the EPUB ISBN (or clear it) to upload.')).not.toBeInTheDocument();
+  });
+
   it('shows the backend error message (not axios\'s generic status-code text) when the upload is rejected, e.g. NOT_TEAM_LEADER_OF_EXECUTIVE', async () => {
     mockUploadService.uploadFile.mockRejectedValue({
       isAxiosError: true,

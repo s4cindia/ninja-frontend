@@ -571,12 +571,15 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
                 >
                   Start Accessibility Audit
                 </Button>
-                {uploadBlockedReason && (
-                  <p className="text-xs text-red-600">{uploadBlockedReason}</p>
-                )}
               </>
             )}
-            {workflowEnabled && (
+            {/* Shown whatever workflowEnabled is: with the workflow on, the
+                auto-upload is held too, and the spinner below would
+                otherwise claim it is starting. */}
+            {uploadBlockedReason && (
+              <p className="text-xs text-red-600">{uploadBlockedReason}</p>
+            )}
+            {workflowEnabled && !uploadBlockedReason && (
               <div className="text-center space-y-2">
                 <div className="flex items-center justify-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin text-primary-600" />
