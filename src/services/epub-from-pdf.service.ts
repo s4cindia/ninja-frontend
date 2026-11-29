@@ -63,6 +63,8 @@ export interface EpubReleaseState {
   viewerCanRelease: boolean;
   /** What stops this viewer from releasing. */
   blockers: EpubBlocker[];
+  /** A release is recorded and this viewer may withdraw it (owner, admin or the owner's Team Leader). */
+  viewerCanWithdraw: boolean;
   /** Every release and withdrawal, newest first. */
   history: EpubReleaseEvent[];
 }

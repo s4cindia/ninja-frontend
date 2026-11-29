@@ -38,7 +38,7 @@ function generation(over: Partial<EpubGenerationState> = {}): EpubGenerationStat
 }
 
 function release(over: Partial<EpubReleaseState> = {}): EpubReleaseState {
-  return { required: true, release: null, released: false, invalidReason: null, viewerCanRelease: false, blockers: [NOT_BUILT], history: [], ...over };
+  return { required: true, release: null, released: false, invalidReason: null, viewerCanRelease: false, blockers: [NOT_BUILT], viewerCanWithdraw: false, history: [], ...over };
 }
 
 const RELEASED = {
@@ -125,7 +125,7 @@ describe('AccessibleEpubModal', () => {
 
   it('shows a release, withdraws it with a reason, and lists the history', async () => {
     load(generation(), release({
-      released: true, release: RELEASED, blockers: [],
+      released: true, release: RELEASED, blockers: [], viewerCanWithdraw: true,
       history: [
         { type: 'released', userId: 'leader-1', at: '2026-11-29T10:00:00Z', certificationId: 'cert-1', isbn: ISBN, checklist: RELEASED.checklist, reason: null },
         { type: 'withdrawn', userId: 'leader-1', at: '2026-11-29T09:00:00Z', certificationId: 'cert-0', isbn: OLD_ISBN, checklist: null, reason: 'Wrong ISBN' },
@@ -155,11 +155,20 @@ describe('AccessibleEpubModal', () => {
       release: RELEASED,
       released: false,
       invalidReason: 'The EPUB ISBN changed after release; release it again.',
+      viewerCanWithdraw: true,
     }));
     renderModal();
 
     expect(await screen.findByRole('alert')).toHaveTextContent('The earlier release no longer counts: The EPUB ISBN changed after release');
     expect(screen.getByText(/Optional for your organisation/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Withdraw release' })).toBeInTheDocument();
+  });
+
+  it('hides Withdraw from a viewer who may not withdraw', async () => {
+    load(generation(), release({ released: true, release: RELEASED, blockers: [], viewerCanWithdraw: false }));
+    renderModal();
+
+    expect(await screen.findByText(/Released on/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Withdraw release' })).not.toBeInTheDocument();
   });
 });

@@ -257,7 +257,7 @@ function ReleaseHistory({ history }: { history: EpubReleaseState['history'] }) {
 }
 
 function ReleaseSection({ jobId, state, onChanged }: { jobId: string; state: EpubReleaseState; onChanged: () => void }) {
-  const canWithdraw = state.release !== null;
+  const canWithdraw = state.release !== null && state.viewerCanWithdraw;
   return (
     <section aria-labelledby="epub-release-heading">
       <h3 id="epub-release-heading" className="text-sm font-semibold text-gray-800 mb-1">Team Leader release</h3>
