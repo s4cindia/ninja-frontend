@@ -23,7 +23,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { FileText, Loader2, Download, Share2, RotateCw, Filter, X, ChevronDown, ListChecks, Maximize2, Minimize2, Zap, Sparkles, FileWarning, Tags, ClipboardList, ShieldCheck } from 'lucide-react';
+import { FileText, Loader2, Download, Share2, RotateCw, Filter, X, ChevronDown, ListChecks, Maximize2, Minimize2, Zap, Sparkles, FileWarning, Tags, ClipboardList, ShieldCheck, BookOpen } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Alert } from '@/components/ui/Alert';
@@ -36,6 +36,7 @@ import { MatterhornSummary } from '@/components/pdf/MatterhornSummary';
 import { PacReportModal } from '@/components/pdf/PacReportModal';
 import { AcrobatReportModal } from '@/components/pdf/AcrobatReportModal';
 import { CertificationModal } from '@/components/pdf/CertificationModal';
+import { AccessibleEpubModal } from '@/components/pdf/AccessibleEpubModal';
 import { PdfPageNavigator } from '@/components/pdf/PdfPageNavigator';
 import { PdfPreviewPanel } from '@/components/pdf/PdfPreviewPanel';
 import { PdfStatsCards } from '@/components/pdf/PdfStatsCards';
@@ -572,6 +573,7 @@ export const PdfAuditResultsPage: React.FC = () => {
   const [showPacReport, setShowPacReport] = useState(false);
   const [showAcrobatReport, setShowAcrobatReport] = useState(false);
   const [showCertification, setShowCertification] = useState(false);
+  const [showAccessibleEpub, setShowAccessibleEpub] = useState(false);
   const [showApplyAllPanel, setShowApplyAllPanel] = useState(false);
   const [showApplyFailureReport, setShowApplyFailureReport] = useState(false);
   const [showHandoffNoteModal, setShowHandoffNoteModal] = useState(false);
@@ -1960,6 +1962,14 @@ export const PdfAuditResultsPage: React.FC = () => {
               <ShieldCheck className="h-4 w-4 mr-1" />
               Certification
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowAccessibleEpub(true)}
+            >
+              <BookOpen className="h-4 w-4 mr-1" />
+              Accessible EPUB
+            </Button>
           </div>
 
         </div>
@@ -2529,6 +2539,12 @@ export const PdfAuditResultsPage: React.FC = () => {
         jobId={jobId!}
         onOpenAcrobatReport={() => { setShowCertification(false); setShowAcrobatReport(true); }}
         onOpenPacReport={() => { setShowCertification(false); setShowPacReport(true); }}
+      />
+
+      <AccessibleEpubModal
+        isOpen={showAccessibleEpub}
+        onClose={() => setShowAccessibleEpub(false)}
+        jobId={jobId!}
       />
 
       <ApplyFailureReportModal
