@@ -7,6 +7,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { AxiosError, AxiosHeaders } from 'axios';
 import { AcrobatReportModal } from './AcrobatReportModal';
 import { acrobatReportService, type JobExternalAcrobatReport } from '@/services/acrobat-report.service';
+import { certificationService } from '@/services/certification.service';
 
 vi.mock('@/services/acrobat-report.service', async () => {
   const actual = await vi.importActual<typeof import('@/services/acrobat-report.service')>('@/services/acrobat-report.service');
@@ -22,7 +23,15 @@ vi.mock('@/services/acrobat-report.service', async () => {
   };
 });
 
+vi.mock('@/services/certification.service', async () => {
+  const actual = await vi.importActual<typeof import('@/services/certification.service')>('@/services/certification.service');
+  return { ...actual, certificationService: { getCertification: vi.fn() } };
+});
+
 const svc = vi.mocked(acrobatReportService);
+const cert = vi.mocked(certificationService);
+const viewerCanAct = (can: boolean) =>
+  cert.getCertification.mockResolvedValue({ active: null, history: [], currentRemediatedSha256: 'a'.repeat(64), viewerCanAct: can });
 
 function report(over: Partial<JobExternalAcrobatReport> = {}): JobExternalAcrobatReport {
   return {
@@ -51,8 +60,9 @@ function countsRequired(parse: object) {
   });
 }
 
-function renderModal(canManage = true) {
-  return render(<AcrobatReportModal isOpen onClose={vi.fn()} jobId="job-1" canManage={canManage} />);
+function renderModal(canAct = true) {
+  viewerCanAct(canAct);
+  return render(<AcrobatReportModal isOpen onClose={vi.fn()} jobId="job-1" />);
 }
 
 async function chooseAndUpload(file = htmlFile()) {
@@ -61,7 +71,7 @@ async function chooseAndUpload(file = htmlFile()) {
 }
 
 describe('AcrobatReportModal', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => { vi.clearAllMocks(); viewerCanAct(true); });
 
   it('shows the counts, the counts source and every failed rule of an attached report', async () => {
     svc.getAcrobatReport.mockResolvedValue(report());
@@ -242,19 +252,19 @@ describe('AcrobatReportModal', () => {
     svc.uploadAcrobatReportFile.mockResolvedValue({ uploadId: 'up-6' });
     svc.confirmAcrobatReportUpload.mockRejectedValueOnce(countsRequired(EMPTY_PARSE));
     const onClose = vi.fn();
-    const { rerender } = render(<AcrobatReportModal isOpen onClose={onClose} jobId="job-1" canManage />);
+    const { rerender } = render(<AcrobatReportModal isOpen onClose={onClose} jobId="job-1" />);
 
     await chooseAndUpload();
     await screen.findByRole('button', { name: 'Save counts' });
 
-    rerender(<AcrobatReportModal isOpen={false} onClose={onClose} jobId="job-1" canManage />);
-    rerender(<AcrobatReportModal isOpen onClose={onClose} jobId="job-1" canManage />);
+    rerender(<AcrobatReportModal isOpen={false} onClose={onClose} jobId="job-1" />);
+    rerender(<AcrobatReportModal isOpen onClose={onClose} jobId="job-1" />);
 
     expect(await screen.findByLabelText('Acrobat report file (.html)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save counts' })).not.toBeInTheDocument();
   });
 
-  it('is view-only without canManage', async () => {
+  it('is view-only when the backend says the viewer cannot act', async () => {
     svc.getAcrobatReport.mockResolvedValueOnce(report()).mockResolvedValueOnce(null);
     const { unmount } = renderModal(false);
     await screen.findByText('Failed rules (2)');
@@ -265,5 +275,14 @@ describe('AcrobatReportModal', () => {
     renderModal(false);
     expect(await screen.findByText('No Acrobat report has been uploaded for this job.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Acrobat report file (.html)')).not.toBeInTheDocument();
+    expect(cert.getCertification).toHaveBeenCalledWith('job-1');
+  });
+
+  it('stays view-only when the viewer check fails', async () => {
+    svc.getAcrobatReport.mockResolvedValue(report());
+    cert.getCertification.mockRejectedValue(new Error('network'));
+    render(<AcrobatReportModal isOpen onClose={vi.fn()} jobId="job-1" />);
+    await screen.findByText('Failed rules (2)');
+    expect(screen.queryByRole('button', { name: 'Replace' })).not.toBeInTheDocument();
   });
 });

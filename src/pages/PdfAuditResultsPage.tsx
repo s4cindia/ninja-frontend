@@ -2524,13 +2524,6 @@ export const PdfAuditResultsPage: React.FC = () => {
         isOpen={showAcrobatReport}
         onClose={() => setShowAcrobatReport(false)}
         jobId={jobId!}
-        // Owner, ADMIN or a Team Leader may try; the backend narrows a Team
-        // Leader to the owner's own (authorizeJobForTeamLeaderAction).
-        canManage={
-          (auditResult?.isOwner ?? false)
-          || currentUser?.role === 'ADMIN'
-          || (currentUser?.teamMemberships?.some((m) => m.teamRole === 'TEAM_LEADER') ?? false)
-        }
       />
 
       <CertificationModal
