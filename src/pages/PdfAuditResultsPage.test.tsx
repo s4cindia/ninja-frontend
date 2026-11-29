@@ -2749,6 +2749,19 @@ describe('PdfAuditResultsPage', () => {
     const timeUrl = `/pdf/${jobId}/manual-remediation-time`;
     const emptyAiResponse = { data: { data: { suggestions: [], analyzed: 0, total: 0, status: 'complete' } } };
 
+    // The phase stepper also shows the time elapsed since the job's
+    // createdAt (10:00:00Z), as "Xh Ym" against the real clock. Whenever
+    // that happened to end in e.g. "40m" or "25m", it also matched the
+    // time-log assertions below (/0m/, /25m/, /30m/). Pin the clock (Date
+    // only; setTimeout stays real for findBy/waitFor) so the stepper reads
+    // "7m 0s", which matches none of them.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2024-01-15T10:07:00Z') });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     it('is visible and usable with zero guidance-only items pending (regression: must not be gated on checklist step 4)', async () => {
       const mockResult = createMockAuditResult();
       mockApi.get.mockImplementation((url: string) => {
