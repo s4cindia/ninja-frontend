@@ -178,7 +178,12 @@ function ReportView({
         </a>
         {canManage && !confirmingRemove && (
           <>
-            <button type="button" onClick={onReplace} className="text-xs text-gray-700 hover:text-gray-900">
+            <button
+              type="button"
+              onClick={onReplace}
+              disabled={isDeleting}
+              className="text-xs text-gray-700 hover:text-gray-900 disabled:opacity-50"
+            >
               Replace
             </button>
             <button
@@ -292,6 +297,7 @@ function OperatorCountsForm({
             </label>
             <input
               id={`acrobat-count-${key}`}
+              aria-required={required}
               type="number"
               min={0}
               step={1}
