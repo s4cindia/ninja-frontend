@@ -241,6 +241,10 @@ function CertifyForm({
     return Number.isInteger(n) && n > 0 ? sum + n : sum;
   }, 0);
 
+  // A PDF/UA error count above 0 can never certify: say so on the field and hold Certify back.
+  const pdfUaValue = Number(pdfUaErrors.trim());
+  const pdfUaBlocked = pdfUaErrors.trim() !== '' && Number.isFinite(pdfUaValue) && pdfUaValue > 0;
+
   const updatePacWaiver = (i: number, patch: Partial<PacWaiverDraft>) =>
     setPacWaivers((prev) => prev.map((w, j) => (j === i ? { ...w, ...patch } : w)));
 
@@ -261,6 +265,7 @@ function CertifyForm({
     const uaRaw = pdfUaErrors.trim();
     const ua = Number(uaRaw);
     if (!uaRaw || !Number.isInteger(ua) || ua < 0) { setFormError('Enter the PDF/UA error count from the PAC report.'); return; }
+    if (ua > 0) { setFormError('PAC must show 0 PDF/UA errors to certify; fix them and upload a fresh PAC report.'); return; }
 
     for (const w of pacWaivers) {
       const count = Number(w.count);
@@ -357,8 +362,15 @@ function CertifyForm({
           step={1}
           value={pdfUaErrors}
           onChange={(e) => setPdfUaErrors(e.target.value)}
-          className="w-32 px-3 py-1.5 text-sm border border-gray-300 rounded"
+          aria-invalid={pdfUaBlocked || undefined}
+          aria-describedby={pdfUaBlocked ? 'certification-pdfua-errors-blocked' : undefined}
+          className={`w-32 px-3 py-1.5 text-sm border rounded ${pdfUaBlocked ? 'border-red-500' : 'border-gray-300'}`}
         />
+        {pdfUaBlocked && (
+          <p id="certification-pdfua-errors-blocked" className="mt-1 text-xs text-red-600">
+            Must be 0 to certify. Fix the PDF/UA errors and upload a fresh PAC report.
+          </p>
+        )}
       </fieldset>
 
       {(pacFail > 0 || pacWaivers.length > 0) && (
@@ -448,7 +460,7 @@ function CertifyForm({
         </div>
       )}
 
-      <Button size="sm" onClick={submit} disabled={isSubmitting}>
+      <Button size="sm" onClick={submit} disabled={isSubmitting || pdfUaBlocked}>
         {isSubmitting && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
         Certify PDF
       </Button>

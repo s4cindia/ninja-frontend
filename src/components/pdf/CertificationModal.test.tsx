@@ -147,6 +147,26 @@ describe('CertificationModal', () => {
     expect(cert.certifyJob).not.toHaveBeenCalled();
   });
 
+  it('blocks a PDF/UA error count above 0 on screen', async () => {
+    load(state(), acrobat({ failed: 0, failedRules: [] }), pac({ fail: 0 }));
+    renderModal();
+
+    await screen.findByRole('button', { name: 'Certify PDF' });
+    tickAllAttestations();
+    const ua = screen.getByLabelText('PDF/UA errors shown by PAC (must be 0)');
+    fireEvent.change(ua, { target: { value: '2' } });
+
+    expect(screen.getByText(/Must be 0 to certify/)).toBeInTheDocument();
+    expect(ua).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('button', { name: 'Certify PDF' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Certify PDF' }));
+    expect(cert.certifyJob).not.toHaveBeenCalled();
+
+    fireEvent.change(ua, { target: { value: '0' } });
+    expect(screen.queryByText(/Must be 0 to certify/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Certify PDF' })).toBeEnabled();
+  });
+
   it('lists every unmet rule the backend reports', async () => {
     load(state(), acrobat({ failed: 0, failedRules: [] }), pac({ fail: 0 }));
     cert.certifyJob.mockRejectedValue(new AxiosError('Unprocessable', '422', undefined, undefined, {
@@ -160,7 +180,7 @@ describe('CertificationModal', () => {
 
     await screen.findByRole('button', { name: 'Certify PDF' });
     tickAllAttestations();
-    fireEvent.change(screen.getByLabelText('PDF/UA errors shown by PAC (must be 0)'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('PDF/UA errors shown by PAC (must be 0)'), { target: { value: '0' } });
     fireEvent.click(screen.getByRole('button', { name: 'Certify PDF' }));
 
     const alert = await screen.findByRole('alert');
