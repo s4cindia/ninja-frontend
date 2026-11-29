@@ -23,6 +23,7 @@ import {
 } from '../ui/Dialog';
 import { Button } from '../ui/Button';
 import { getErrorMessage } from '@/services/api';
+import { certificationService } from '@/services/certification.service';
 import {
   acrobatReportService,
   countsRequiredParse,
@@ -376,12 +377,6 @@ interface AcrobatReportModalProps {
   isOpen: boolean;
   onClose: () => void;
   jobId: string;
-  /**
-   * Shows upload/replace/remove. The backend allows the job owner, an
-   * ADMIN, or the owner's Team Leader, and refuses anyone else (the error is
-   * shown); viewing stays open to anyone who can open the modal.
-   */
-  canManage: boolean;
 }
 
 /** A staged upload waiting for operator-entered counts. */
@@ -391,8 +386,12 @@ interface PendingCounts {
   parse: AcrobatReportParseResult;
 }
 
-export function AcrobatReportModal({ isOpen, onClose, jobId, canManage }: AcrobatReportModalProps) {
+export function AcrobatReportModal({ isOpen, onClose, jobId }: AcrobatReportModalProps) {
   const [report, setReport] = useState<JobExternalAcrobatReport | null>(null);
+  // Upload/replace/remove show only when the backend says this viewer may act
+  // (the job owner, an ADMIN, or the owner's own Team Leader: the certification
+  // GET's viewerCanAct). Viewing stays open to anyone who can open the modal.
+  const [canManage, setCanManage] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -412,6 +411,9 @@ export function AcrobatReportModal({ isOpen, onClose, jobId, canManage }: Acroba
     let cancelled = false;
     setIsLoading(true);
     setLoadError(null);
+    certificationService.getCertification(jobId)
+      .then((c) => { if (!cancelled) setCanManage(c.viewerCanAct); })
+      .catch(() => { if (!cancelled) setCanManage(false); });
     acrobatReportService.getAcrobatReport(jobId)
       .then((r) => { if (!cancelled) setReport(r); })
       .catch((err) => { if (!cancelled) setLoadError(getErrorMessage(err) || 'Failed to load the Acrobat report'); })
