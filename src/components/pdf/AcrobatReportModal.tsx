@@ -33,6 +33,9 @@ import {
 
 type CountKey = keyof OperatorAcrobatCounts;
 
+/** Rules in Acrobat Pro's Accessibility Checker with every check selected. */
+const ACROBAT_FULL_CHECK_COUNT = 32;
+
 const COUNT_FIELDS: { key: CountKey; label: string; required: boolean }[] = [
   { key: 'passed', label: 'Passed', required: true },
   { key: 'failed', label: 'Failed', required: true },
@@ -91,16 +94,26 @@ function ReportView({
   onRefreshDownload: () => Promise<string | null>;
 }) {
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const failedRules = report.failedRules ?? [];
   const warnings = report.parseWarnings ?? [];
+  // Known only once the backend reports the job's current remediated-PDF
+  // hash (F3); until then `undefined` and no staleness check is made.
+  const current = report.currentRemediatedSha256;
+  const isStale = report.remediatedSha256 !== null && typeof current === 'string' && current !== report.remediatedSha256;
 
   const handleDownload = async (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
     if (isRefreshing) return;
     setIsRefreshing(true);
+    setDownloadError(null);
     try {
       const url = await onRefreshDownload();
       if (url) window.location.href = url;
+      else setDownloadError('The Acrobat report is no longer attached to this job.');
+    } catch (err) {
+      setDownloadError(getErrorMessage(err) || 'Failed to prepare the download. Please retry.');
     } finally {
       setIsRefreshing(false);
     }
@@ -120,6 +133,12 @@ function ReportView({
           <AlertTriangle className="h-4 w-4 shrink-0" />
           Uploaded before this job had a remediated PDF, so it can't be used for certification. Upload it again
           after remediation.
+        </p>
+      )}
+      {isStale && (
+        <p role="alert" className="flex items-start gap-1.5 text-xs text-amber-700 mb-3">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          Uploaded against an earlier version of the remediated PDF; upload a fresh report.
         </p>
       )}
 
@@ -157,14 +176,14 @@ function ReportView({
         >
           {isRefreshing ? 'Preparing…' : 'Download'}
         </a>
-        {canManage && (
+        {canManage && !confirmingRemove && (
           <>
             <button type="button" onClick={onReplace} className="text-xs text-gray-700 hover:text-gray-900">
               Replace
             </button>
             <button
               type="button"
-              onClick={onDelete}
+              onClick={() => setConfirmingRemove(true)}
               disabled={isDeleting}
               className="text-xs text-red-600 hover:text-red-700 disabled:opacity-50"
             >
@@ -173,6 +192,25 @@ function ReportView({
           </>
         )}
       </div>
+      {downloadError && <p role="alert" className="mt-2 text-sm text-red-600">{downloadError}</p>}
+      {canManage && confirmingRemove && (
+        <div role="group" aria-label="Confirm removal" className="mt-3 rounded border border-red-200 bg-red-50 px-3 py-2">
+          <p className="text-sm text-red-800 mb-2">Remove this report? This revokes the certification.</p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={isDeleting}
+              onClick={() => { setConfirmingRemove(false); onDelete(); }}
+            >
+              Remove
+            </Button>
+            <Button size="sm" variant="ghost" disabled={isDeleting} onClick={() => setConfirmingRemove(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
       {canManage && (
         <p className="mt-2 text-xs text-gray-400">Replacing or removing this report revokes an active certification.</p>
       )}
@@ -209,6 +247,15 @@ function OperatorCountsForm({
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftFrom(parse));
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Non-blocking: a total other than Acrobat's full check set usually means
+  // the checker ran with only some checks selected.
+  const requiredFilled = COUNT_FIELDS.every(({ key, required }) => !required || draft[key].trim() !== '');
+  const total = COUNT_FIELDS.reduce((sum, { key }) => {
+    const n = Number(draft[key].trim() || '0');
+    return Number.isFinite(n) ? sum + n : sum;
+  }, 0);
+  const showTotalWarning = requiredFilled && total !== ACROBAT_FULL_CHECK_COUNT;
 
   const submit = () => {
     setFormError(null);
@@ -255,6 +302,12 @@ function OperatorCountsForm({
           </div>
         ))}
       </div>
+      {showTotalWarning && (
+        <p role="status" className="flex items-start gap-1.5 text-xs text-amber-700 mb-3">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          Totals {total}; Acrobat&apos;s full check set is {ACROBAT_FULL_CHECK_COUNT}. Was &apos;Select all&apos; ticked?
+        </p>
+      )}
       {(formError || error) && <p role="alert" className="text-sm text-red-600 mb-3">{formError || error}</p>}
       <div className="flex gap-2">
         <Button size="sm" variant="outline" onClick={submit} disabled={isSubmitting}>
@@ -343,7 +396,13 @@ export function AcrobatReportModal({ isOpen, onClose, jobId, canManage }: Acroba
   const [isDeleting, setIsDeleting] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      // Reopening starts clean: no half-finished counts form, replace form or stale error.
+      setPending(null);
+      setReplacing(false);
+      setUploadError(null);
+      return;
+    }
     let cancelled = false;
     setIsLoading(true);
     setLoadError(null);

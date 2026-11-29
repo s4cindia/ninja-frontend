@@ -73,6 +73,12 @@ export interface JobExternalAcrobatReport {
    * no remediated file existed yet (certification refuses such a report).
    */
   remediatedSha256: string | null;
+  /**
+   * Hash of the job's remediated PDF as it is now, to tell a report made
+   * against an earlier version. Added by the F3 backend change; absent
+   * (undefined) until then, and null when the job has no remediated PDF.
+   */
+  currentRemediatedSha256?: string | null;
   uploadedById: string;
   createdAt: string;
   updatedAt: string;

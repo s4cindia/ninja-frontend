@@ -3,7 +3,7 @@
  * never a real report (public repo).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { AcrobatReportModal } from './AcrobatReportModal';
 import { acrobatReportService, type JobExternalAcrobatReport } from '@/services/acrobat-report.service';
@@ -175,9 +175,83 @@ describe('AcrobatReportModal', () => {
     expect(screen.getByLabelText('Acrobat report file (.html)')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
+    // Remove asks inline first; Cancel backs out without deleting.
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    expect(screen.getByText('Remove this report? This revokes the certification.')).toBeInTheDocument();
+    expect(svc.deleteAcrobatReport).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText(/Remove this report\?/)).not.toBeInTheDocument();
+    expect(svc.deleteAcrobatReport).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    const confirmBox = screen.getByRole('group', { name: 'Confirm removal' });
+    fireEvent.click(within(confirmBox).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(svc.deleteAcrobatReport).toHaveBeenCalledWith('job-1'));
     expect(await screen.findByLabelText('Acrobat report file (.html)')).toBeInTheDocument();
+  });
+
+  it('warns when the report was made against an earlier remediated PDF', async () => {
+    svc.getAcrobatReport.mockResolvedValue(report({ currentRemediatedSha256: 'b'.repeat(64) }));
+    renderModal();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Uploaded against an earlier version of the remediated PDF; upload a fresh report.',
+    );
+  });
+
+  it('does not warn when the report matches the current remediated PDF', async () => {
+    svc.getAcrobatReport.mockResolvedValue(report({ currentRemediatedSha256: 'a'.repeat(64) }));
+    renderModal();
+
+    await screen.findByText('Failed rules (2)');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('warns, without blocking, when the typed counts do not total 32', async () => {
+    svc.getAcrobatReport.mockResolvedValue(null);
+    svc.uploadAcrobatReportFile.mockResolvedValue({ uploadId: 'up-5' });
+    svc.confirmAcrobatReportUpload
+      .mockRejectedValueOnce(countsRequired({
+        ...EMPTY_PARSE,
+        counts: { passed: 29, failed: 1, needsManualCheck: 2, skipped: 0, passedManually: 0, failedManually: 0 },
+      }))
+      .mockResolvedValueOnce({ report: report({ countsSource: 'operator' }), parse: EMPTY_PARSE });
+    renderModal();
+
+    await chooseAndUpload();
+    await screen.findByRole('button', { name: 'Save counts' });
+    expect(screen.queryByText(/full check set is 32/)).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Skipped'), { target: { value: '3' } });
+    expect(screen.getByRole('status')).toHaveTextContent("Totals 35; Acrobat's full check set is 32. Was 'Select all' ticked?");
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save counts' }));
+    await waitFor(() => expect(svc.confirmAcrobatReportUpload).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows a download error instead of failing silently', async () => {
+    svc.getAcrobatReport.mockResolvedValueOnce(report()).mockRejectedValueOnce(new Error('Network down'));
+    renderModal();
+
+    fireEvent.click(await screen.findByText('Download'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network down');
+  });
+
+  it('starts clean when reopened mid-way through the counts form', async () => {
+    svc.getAcrobatReport.mockResolvedValue(null);
+    svc.uploadAcrobatReportFile.mockResolvedValue({ uploadId: 'up-6' });
+    svc.confirmAcrobatReportUpload.mockRejectedValueOnce(countsRequired(EMPTY_PARSE));
+    const onClose = vi.fn();
+    const { rerender } = render(<AcrobatReportModal isOpen onClose={onClose} jobId="job-1" canManage />);
+
+    await chooseAndUpload();
+    await screen.findByRole('button', { name: 'Save counts' });
+
+    rerender(<AcrobatReportModal isOpen={false} onClose={onClose} jobId="job-1" canManage />);
+    rerender(<AcrobatReportModal isOpen onClose={onClose} jobId="job-1" canManage />);
+
+    expect(await screen.findByLabelText('Acrobat report file (.html)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save counts' })).not.toBeInTheDocument();
   });
 
   it('is view-only without canManage', async () => {
