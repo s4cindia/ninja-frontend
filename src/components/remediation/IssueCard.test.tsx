@@ -945,3 +945,63 @@ describe('IssueCard', () => {
     });
   });
 });
+
+// Backend #927: a suggestion with nothing to apply (the image is already
+// inside tagged content) is terminal 'not-applicable', with the reason in
+// lastErrorReason.
+describe('IssueCard -- terminal and unknown suggestion statuses', () => {
+  const base: AiAnalysis = {
+    id: 'ai-na',
+    jobId: 'job-1',
+    issueId: 'pdf-issue-1',
+    suggestionType: 'alt-text',
+    value: 'A description',
+    guidance: null,
+    confidence: 0.92,
+    rationale: 'because',
+    model: 'gemini',
+    applyMode: 'apply-to-pdf',
+    status: 'not-applicable',
+    lastErrorReason: 'Not applicable: the image is already inside tagged content (an existing Figure)',
+    createdAt: '2024-01-15T10:00:00Z',
+    updatedAt: '2024-01-15T10:00:00Z',
+  };
+
+  const actionButtons = ['Approve', 'Apply', 'Dismiss', 'Retry'];
+
+  it('shows "Not applicable" with the stored reason and no Approve/Apply/Dismiss/Retry', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={base} />);
+
+    expect(screen.getByText('Not applicable')).toBeInTheDocument();
+    expect(screen.getByText(base.lastErrorReason!)).toBeInTheDocument();
+    for (const name of actionButtons) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it('shows "Not applicable" without a reason line when none is stored', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={{ ...base, lastErrorReason: null }} />);
+
+    expect(screen.getByText('Not applicable')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
+  it('never renders a status it does not know as pending: shown as-is, without actions', () => {
+    const unknown = { ...base, status: 'some-future-status' } as unknown as AiAnalysis;
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={unknown} />);
+
+    expect(screen.getByText('Status: some-future-status')).toBeInTheDocument();
+    for (const name of actionButtons) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it('still offers Approve/Apply/Dismiss for pending (control)', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={{ ...base, status: 'pending', lastErrorReason: null }} />);
+
+    for (const name of ['Approve', 'Apply', 'Dismiss']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    }
+  });
+});
+

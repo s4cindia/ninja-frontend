@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import toast from 'react-hot-toast';
-import { Zap, CheckCircle, AlertTriangle, FileText, ExternalLink, ChevronDown, ChevronUp, HelpCircle, Wrench, User, Sparkles, Info, Loader2, ShieldAlert, Copy, Check } from 'lucide-react';
+import { Zap, CheckCircle, AlertTriangle, FileText, ExternalLink, ChevronDown, ChevronUp, HelpCircle, Wrench, User, Sparkles, Info, Loader2, ShieldAlert, Copy, Check, MinusCircle } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/utils/cn';
 import { Tooltip } from '../ui/Tooltip';
 import { SourceBadge } from '../audit';
 import { api, getErrorMessage, getRemediationCycleLockDetails, remediationCycleSourceMessage, type RemediationCycleSource } from '@/services/api';
 import type { PdfAuditIssue } from '@/types/pdf.types';
+
+/** Only these statuses get the Approve/Apply/Dismiss actions -- checked at
+ * runtime, since the API can return a status this build doesn't know. */
+function isActionableStatus(status: string): boolean {
+  return status === 'pending' || status === 'approved';
+}
 
 export interface AiAnalysis {
   id: string;
@@ -23,7 +29,14 @@ export interface AiAnalysis {
   rationale: string;
   model: string;
   applyMode: 'apply-to-pdf' | 'guidance-only' | 'auto-resolve';
-  status: 'pending' | 'approved' | 'rejected' | 'applied' | 'failed';
+  /**
+   * 'not-applicable' is terminal: nothing to apply (e.g. the image is already
+   * inside tagged content -- backend NOT_APPLICABLE_STATUS), with the reason
+   * in `lastErrorReason`. A status the backend adds later that this build
+   * doesn't know is rendered neutrally, never as pending (see
+   * isActionableStatus).
+   */
+  status: 'pending' | 'approved' | 'rejected' | 'applied' | 'failed' | 'not-applicable';
   /** Set once status reaches 'failed' (recordApplyFailure, ai-analysis.service.ts) -- the same reason text shown transiently in the Apply All results modal, given a durable home here so it can still be read after that modal closes. */
   lastErrorReason?: string | null;
   requiresManualReview?: boolean;
@@ -612,6 +625,16 @@ export function IssueCard({
                       {applyMutation.isPending ? <><Loader2 size={11} className="animate-spin" /> Retrying…</> : 'Retry'}
                     </button>
                   </div>
+                ) : aiSuggestion.status === 'not-applicable' ? (
+                  // Terminal: nothing to apply, so nothing to decide -- no
+                  // Approve/Apply/Dismiss. The reason is shown below.
+                  <span className="flex items-center gap-1 text-gray-600 font-medium">
+                    <MinusCircle size={12} /> Not applicable
+                  </span>
+                ) : !isActionableStatus(aiSuggestion.status) ? (
+                  // A status this build doesn't know: shown as-is, without
+                  // actions, rather than falling through to the pending UI.
+                  <span className="text-gray-500 italic">Status: {String(aiSuggestion.status)}</span>
                 ) : (
                   <div className="flex items-center gap-1.5">
                     {aiSuggestion.status === 'approved' ? (
@@ -717,6 +740,11 @@ export function IssueCard({
                     </button>
                   </div>
                 </div>
+              )}
+              {aiSuggestion.status === 'not-applicable' && aiSuggestion.lastErrorReason && (
+                <p className="mt-1.5 pt-1.5 border-t border-purple-200/60 text-gray-600 leading-relaxed">
+                  {aiSuggestion.lastErrorReason}
+                </p>
               )}
               {aiSuggestion.status === 'failed' && aiSuggestion.lastErrorReason && (
                 <div className="mt-1.5 pt-1.5 border-t border-purple-200/60">
