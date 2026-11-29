@@ -23,7 +23,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { FileText, Loader2, Download, Share2, RotateCw, Filter, X, ChevronDown, ListChecks, Maximize2, Minimize2, Zap, Sparkles, FileWarning, Tags, ClipboardList } from 'lucide-react';
+import { FileText, Loader2, Download, Share2, RotateCw, Filter, X, ChevronDown, ListChecks, Maximize2, Minimize2, Zap, Sparkles, FileWarning, Tags, ClipboardList, ShieldCheck } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Alert } from '@/components/ui/Alert';
@@ -35,6 +35,7 @@ import { Dialog, DialogContent } from '@/components/ui/Dialog';
 import { MatterhornSummary } from '@/components/pdf/MatterhornSummary';
 import { PacReportModal } from '@/components/pdf/PacReportModal';
 import { AcrobatReportModal } from '@/components/pdf/AcrobatReportModal';
+import { CertificationModal } from '@/components/pdf/CertificationModal';
 import { PdfPageNavigator } from '@/components/pdf/PdfPageNavigator';
 import { PdfPreviewPanel } from '@/components/pdf/PdfPreviewPanel';
 import { PdfStatsCards } from '@/components/pdf/PdfStatsCards';
@@ -570,6 +571,7 @@ export const PdfAuditResultsPage: React.FC = () => {
   const [isReRunningAudit, setIsReRunningAudit] = useState(false);
   const [showPacReport, setShowPacReport] = useState(false);
   const [showAcrobatReport, setShowAcrobatReport] = useState(false);
+  const [showCertification, setShowCertification] = useState(false);
   const [showApplyAllPanel, setShowApplyAllPanel] = useState(false);
   const [showApplyFailureReport, setShowApplyFailureReport] = useState(false);
   const [showHandoffNoteModal, setShowHandoffNoteModal] = useState(false);
@@ -1950,6 +1952,14 @@ export const PdfAuditResultsPage: React.FC = () => {
               <FileText className="h-4 w-4 mr-1" />
               Acrobat Report
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowCertification(true)}
+            >
+              <ShieldCheck className="h-4 w-4 mr-1" />
+              Certification
+            </Button>
           </div>
 
         </div>
@@ -2511,6 +2521,14 @@ export const PdfAuditResultsPage: React.FC = () => {
           || currentUser?.role === 'ADMIN'
           || (currentUser?.teamMemberships?.some((m) => m.teamRole === 'TEAM_LEADER') ?? false)
         }
+      />
+
+      <CertificationModal
+        isOpen={showCertification}
+        onClose={() => setShowCertification(false)}
+        jobId={jobId!}
+        onOpenAcrobatReport={() => { setShowCertification(false); setShowAcrobatReport(true); }}
+        onOpenPacReport={() => { setShowCertification(false); setShowPacReport(true); }}
       />
 
       <ApplyFailureReportModal

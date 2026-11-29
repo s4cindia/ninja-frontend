@@ -110,6 +110,11 @@ export interface JobExternalPacReport {
   untested: number | null;
   humanRequired: number | null;
   notApplicable: number | null;
+  /**
+   * Hash of the remediated PDF this report was uploaded against; null when
+   * no remediated file existed yet (certification refuses such a report).
+   */
+  remediatedSha256?: string | null;
   uploadedById: string;
   createdAt: string;
   /** Presigned GET, generated fresh on every fetch of this report — link to it directly, no extra request needed. */
