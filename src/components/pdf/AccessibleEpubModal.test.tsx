@@ -8,6 +8,7 @@ import { AxiosError, AxiosHeaders } from 'axios';
 import { AccessibleEpubModal } from './AccessibleEpubModal';
 import {
   epubFromPdfService,
+  getReleasedEpubDownloadUrl,
   type EpubGenerationState,
   type EpubReleaseState,
 } from '@/services/epub-from-pdf.service';
@@ -16,6 +17,7 @@ vi.mock('@/services/epub-from-pdf.service', async () => {
   const actual = await vi.importActual<typeof import('@/services/epub-from-pdf.service')>('@/services/epub-from-pdf.service');
   return {
     ...actual,
+    getReleasedEpubDownloadUrl: vi.fn(),
     epubFromPdfService: {
       getEpubGeneration: vi.fn(),
       generateEpub: vi.fn(),
@@ -170,5 +172,26 @@ describe('AccessibleEpubModal', () => {
 
     expect(await screen.findByText(/Released on/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Withdraw release' })).not.toBeInTheDocument();
+  });
+
+  it('shows the released file\u2019s SHA-256 and downloads the released EPUB', async () => {
+    const sha = 'a'.repeat(64);
+    load(generation(), release({ released: true, release: { ...RELEASED, fileId: 'released-file-1', sha256: sha }, blockers: [], viewerCanWithdraw: false }));
+    vi.mocked(getReleasedEpubDownloadUrl).mockResolvedValue('https://example.test/signed');
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    renderModal();
+
+    expect(await screen.findByTestId('released-file')).toHaveTextContent(`Released file SHA-256: ${sha}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Download released EPUB' }));
+    await waitFor(() => expect(open).toHaveBeenCalledWith('https://example.test/signed', '_blank', 'noopener,noreferrer'));
+    expect(getReleasedEpubDownloadUrl).toHaveBeenCalledWith('released-file-1');
+    open.mockRestore();
+  });
+
+  it('shows no released file for a release recorded before files were kept', async () => {
+    load(generation(), release({ released: true, release: RELEASED, blockers: [], viewerCanWithdraw: false }));
+    renderModal();
+    expect(await screen.findByText(/Released on/)).toBeInTheDocument();
+    expect(screen.queryByTestId('released-file')).not.toBeInTheDocument();
   });
 });

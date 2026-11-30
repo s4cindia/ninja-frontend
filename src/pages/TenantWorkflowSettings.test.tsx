@@ -227,6 +227,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         fullQCDefault: false,
         epubFromPdfDefault: false,
         epubTlReleaseRequired: true,
+        epubCertifyingOrganisation: null,
+        epubCertifierCredential: null,
       });
     });
   });
@@ -295,6 +297,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         fullQCDefault: false,
         epubFromPdfDefault: false,
         epubTlReleaseRequired: true,
+        epubCertifyingOrganisation: null,
+        epubCertifierCredential: null,
       });
     });
   });
@@ -345,6 +349,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         fullQCDefault: false,
         epubFromPdfDefault: false,
         epubTlReleaseRequired: true,
+        epubCertifyingOrganisation: null,
+        epubCertifierCredential: null,
       });
     });
   });
@@ -395,6 +401,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         fullQCDefault: true,
         epubFromPdfDefault: false,
         epubTlReleaseRequired: true,
+        epubCertifyingOrganisation: null,
+        epubCertifierCredential: null,
       });
     });
   });
@@ -558,5 +566,55 @@ describe('TenantWorkflowSettings — Compliance ACR-required toggle', () => {
     });
     // Still rendered, not crashed — the checkbox reflects the unsaved attempt.
     expect(screen.getByRole('checkbox', { name: /Require ACR for Compliance/ })).toBeInTheDocument();
+  });
+});
+
+describe('TenantWorkflowSettings — EPUB certifying organisation', () => {
+  beforeEach(() => {
+    mockService.getWorkflowConfig.mockReset().mockResolvedValue(mockWorkflowConfig());
+    mockService.getReportsConfig.mockReset().mockResolvedValue(mockReportsConfig());
+    mockService.getAxes4Config.mockReset().mockResolvedValue(mockAxes4Config());
+    mockService.getAiRemediationConfig.mockReset().mockResolvedValue(mockAiRemediationConfig({ epubCertifyingOrganisation: 'Example Certifiers Ltd' }));
+    mockService.updateAiRemediationConfig.mockReset();
+    mockService.getComplianceConfig.mockReset().mockResolvedValue(mockComplianceConfig());
+  });
+
+  it('shows the saved organisation read-only to a non-admin', async () => {
+    setCurrentUser({ role: 'OPERATOR' });
+    render(<TenantWorkflowSettings />);
+    const field = await screen.findByLabelText('Certifying organisation');
+    await waitFor(() => expect(field).toHaveValue('Example Certifiers Ltd'));
+    expect(field).toBeDisabled();
+    expect(screen.getByLabelText('Certifier credential (optional)')).toBeDisabled();
+  });
+
+  it('lets an ADMIN set both, saving them trimmed, and a blank credential as unset', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    mockService.updateAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ epubCertifyingOrganisation: 'New Org Ltd' }));
+    render(<TenantWorkflowSettings />);
+
+    const org = await screen.findByLabelText('Certifying organisation');
+    await waitFor(() => expect(org).toHaveValue('Example Certifiers Ltd'));
+    fireEvent.change(org, { target: { value: '  New Org Ltd  ' } });
+    fireEvent.change(screen.getByLabelText('Certifier credential (optional)'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save PDF AI Remediation Settings/ }));
+
+    await waitFor(() => {
+      expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith(expect.objectContaining({
+        epubCertifyingOrganisation: 'New Org Ltd',
+        epubCertifierCredential: null,
+      }));
+    });
+  });
+
+  it('enables Save when only the organisation changed', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    render(<TenantWorkflowSettings />);
+    const org = await screen.findByLabelText('Certifying organisation');
+    await waitFor(() => expect(org).toHaveValue('Example Certifiers Ltd'));
+    const save = screen.getByRole('button', { name: /Save PDF AI Remediation Settings/ });
+    expect(save).toBeDisabled();
+    fireEvent.change(org, { target: { value: 'Another Org' } });
+    expect(save).toBeEnabled();
   });
 });

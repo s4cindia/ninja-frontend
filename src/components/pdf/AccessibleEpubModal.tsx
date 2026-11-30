@@ -21,6 +21,7 @@ import { getErrorMessage } from '@/services/api';
 import {
   epubBlockedReasons,
   epubFromPdfService,
+  getReleasedEpubDownloadUrl,
   type EpubBlocker,
   type EpubGenerationState,
   type EpubReleaseChecklist,
@@ -275,6 +276,7 @@ function ReleaseSection({ jobId, state, onChanged }: { jobId: string; state: Epu
             {state.release.isbn ? ` (ISBN ${state.release.isbn})` : ''}
           </p>
           {state.release.checklist?.notes && <p className="text-xs text-green-700 mt-0.5">Notes: {state.release.checklist.notes}</p>}
+          {state.release.fileId && <ReleasedFile fileId={state.release.fileId} sha256={state.release.sha256 ?? null} />}
         </div>
       )}
 
@@ -360,5 +362,38 @@ export function AccessibleEpubModal({ isOpen, onClose, jobId }: AccessibleEpubMo
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The released EPUB (conformance claim stamped in): its sha256 and a download. */
+function ReleasedFile({ fileId, sha256 }: { fileId: string; sha256: string | null }) {
+  const [downloading, setDownloading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const download = async () => {
+    setDownloading(true);
+    setError(null);
+    try {
+      window.open(await getReleasedEpubDownloadUrl(fileId), '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div className="mt-1.5 text-xs text-green-800" data-testid="released-file">
+      {sha256 && (
+        <p>
+          Released file SHA-256: <code className="break-all font-mono" title={sha256}>{sha256}</code>
+        </p>
+      )}
+      <Button type="button" variant="outline" size="sm" className="mt-1" onClick={download} disabled={downloading}>
+        {downloading ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" aria-hidden="true" /> : null}
+        Download released EPUB
+      </Button>
+      {error && <p role="alert" className="text-red-700 mt-1">{error}</p>}
+    </div>
   );
 }

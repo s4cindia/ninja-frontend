@@ -125,6 +125,14 @@ export interface AiRemediationConfig {
    * release before delivery. On by default; a tenant can turn it off.
    */
   epubTlReleaseRequired: boolean;
+  /**
+   * "Certifying organisation", written into every released EPUB as
+   * a11y:certifiedBy (ninja-backend #945). No default: release is blocked
+   * until an admin sets it. Absent on older backends.
+   */
+  epubCertifyingOrganisation?: string | null;
+  /** Optional a11y:certifierCredential for released EPUBs. */
+  epubCertifierCredential?: string | null;
 }
 
 /**
