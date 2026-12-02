@@ -48,6 +48,10 @@ export const TenantWorkflowSettings: React.FC = () => {
   const [fullQCDefault, setFullQCDefault] = useState(false);
   const [epubFromPdfDefault, setEpubFromPdfDefault] = useState(false);
   const [epubTlReleaseRequired, setEpubTlReleaseRequired] = useState(true);
+  // Tenant data written into every released EPUB (a11y:certifiedBy, optional
+  // a11y:certifierCredential); no default, release is blocked until set.
+  const [epubCertifyingOrganisation, setEpubCertifyingOrganisation] = useState('');
+  const [epubCertifierCredential, setEpubCertifierCredential] = useState('');
   const [savingAiRemediation, setSavingAiRemediation] = useState(false);
 
   // Form state — compliance tenant toggle. Readable by everyone, but only
@@ -100,6 +104,8 @@ export const TenantWorkflowSettings: React.FC = () => {
       setFullQCDefault(currentAiRemediationConfig.fullQCDefault);
       setEpubFromPdfDefault(currentAiRemediationConfig.epubFromPdfDefault ?? false);
       setEpubTlReleaseRequired(currentAiRemediationConfig.epubTlReleaseRequired ?? true);
+      setEpubCertifyingOrganisation(currentAiRemediationConfig.epubCertifyingOrganisation ?? '');
+      setEpubCertifierCredential(currentAiRemediationConfig.epubCertifierCredential ?? '');
       setComplianceConfig(currentComplianceConfig);
       setAcrRequired(currentComplianceConfig.acrRequired);
 
@@ -221,7 +227,7 @@ export const TenantWorkflowSettings: React.FC = () => {
   const handleSaveAiRemediationConfig = async () => {
     try {
       setSavingAiRemediation(true);
-      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, colorContrastMode, linkTextMode, bookmarkMode, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault, epubFromPdfDefault, epubTlReleaseRequired });
+      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, colorContrastMode, linkTextMode, bookmarkMode, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault, epubFromPdfDefault, epubTlReleaseRequired, epubCertifyingOrganisation: epubCertifyingOrganisation.trim() || null, epubCertifierCredential: epubCertifierCredential.trim() || null });
       setAiRemediationConfig(updated);
       setAltTextMode(updated.altTextMode);
       setColorContrastMode(updated.colorContrastMode);
@@ -232,6 +238,8 @@ export const TenantWorkflowSettings: React.FC = () => {
       setFullQCDefault(updated.fullQCDefault);
       setEpubFromPdfDefault(updated.epubFromPdfDefault ?? false);
       setEpubTlReleaseRequired(updated.epubTlReleaseRequired ?? true);
+      setEpubCertifyingOrganisation(updated.epubCertifyingOrganisation ?? '');
+      setEpubCertifierCredential(updated.epubCertifierCredential ?? '');
       toast.success('PDF AI remediation settings saved!', { duration: 3000, icon: '✅' });
     } catch (err: unknown) {
       const errorMessage = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
@@ -922,6 +930,46 @@ export const TenantWorkflowSettings: React.FC = () => {
           </div>
         </div>
 
+        <div className="border-t border-gray-200 pt-5 space-y-3">
+          <div>
+            <label htmlFor="epub-certifying-organisation" className="block text-sm font-medium text-gray-700">
+              Certifying organisation
+            </label>
+            <p id="epub-certifying-organisation-help" className="mt-1 text-xs text-gray-500">
+              Written into every released EPUB as its certifier (a11y:certifiedBy). Required: an EPUB
+              can't be released until it is set. Only an admin can change it.
+            </p>
+            <input
+              id="epub-certifying-organisation"
+              type="text"
+              maxLength={200}
+              aria-describedby="epub-certifying-organisation-help"
+              className="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:bg-gray-50 disabled:text-gray-500"
+              value={epubCertifyingOrganisation}
+              disabled={!isAdmin || savingAiRemediation}
+              onChange={(e) => setEpubCertifyingOrganisation(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="epub-certifier-credential" className="block text-sm font-medium text-gray-700">
+              Certifier credential (optional)
+            </label>
+            <p id="epub-certifier-credential-help" className="mt-1 text-xs text-gray-500">
+              Written as a11y:certifierCredential when set.
+            </p>
+            <input
+              id="epub-certifier-credential"
+              type="text"
+              maxLength={200}
+              aria-describedby="epub-certifier-credential-help"
+              className="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:bg-gray-50 disabled:text-gray-500"
+              value={epubCertifierCredential}
+              disabled={!isAdmin || savingAiRemediation}
+              onChange={(e) => setEpubCertifierCredential(e.target.value)}
+            />
+          </div>
+        </div>
+
         {isAdmin && (
           <div className="flex justify-end pt-1">
             <Button
@@ -936,7 +984,9 @@ export const TenantWorkflowSettings: React.FC = () => {
                   autoEscalateOnStallDefault === (aiRemediationConfig?.autoEscalateOnStallDefault ?? false) &&
                   fullQCDefault === (aiRemediationConfig?.fullQCDefault ?? false) &&
                   epubFromPdfDefault === (aiRemediationConfig?.epubFromPdfDefault ?? false) &&
-                  epubTlReleaseRequired === (aiRemediationConfig?.epubTlReleaseRequired ?? true))
+                  epubTlReleaseRequired === (aiRemediationConfig?.epubTlReleaseRequired ?? true) &&
+                  epubCertifyingOrganisation.trim() === (aiRemediationConfig?.epubCertifyingOrganisation ?? '') &&
+                  epubCertifierCredential.trim() === (aiRemediationConfig?.epubCertifierCredential ?? ''))
               }
             >
               {savingAiRemediation ? (

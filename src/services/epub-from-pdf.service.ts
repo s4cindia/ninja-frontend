@@ -44,6 +44,9 @@ export interface EpubReleaseEvent {
   isbn: string | null;
   checklist: (EpubReleaseChecklist & { notes?: string | null }) | null;
   reason: string | null;
+  /** The released EPUB file (claim stamped in) and its sha256; releases only (ninja-backend #945). */
+  releasedFileId?: string | null;
+  releasedSha256?: string | null;
 }
 
 export interface EpubReleaseState {
@@ -55,6 +58,9 @@ export interface EpubReleaseState {
     certificationId: string | null;
     isbn: string | null;
     checklist: (EpubReleaseChecklist & { notes?: string | null }) | null;
+    /** The released EPUB file, with its conformance claim stamped in, and its sha256 (ninja-backend #945). */
+    fileId?: string | null;
+    sha256?: string | null;
   } | null;
   /** A release exists and still counts. */
   released: boolean;
@@ -118,3 +124,9 @@ export const epubFromPdfService = {
   releaseEpub,
   withdrawEpubRelease,
 };
+
+/** A short-lived download URL for the released EPUB file. */
+export async function getReleasedEpubDownloadUrl(fileId: string): Promise<string> {
+  const response = await api.get(`/uploads/${encodeURIComponent(fileId)}/download`);
+  return response.data.data.downloadUrl as string;
+}
