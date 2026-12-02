@@ -9,13 +9,42 @@ import { useDropzone } from "react-dropzone";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { isAxiosError } from "axios";
 import { api } from "@/services/api";
+import { uploadService } from "@/services/upload.service";
 import { epubScoreCompleteness } from "@/utils/epubScoreCompleteness";
 import { ScoreIncompleteNote } from "./ScoreIncompleteNote";
 
 /** How often a running re-audit is polled, and for how long at most. */
 export const REAUDIT_POLL_MS = 5000;
 export const REAUDIT_POLL_LIMIT_MS = 30 * 60 * 1000;
+
+const EPUB_CONTENT_TYPE = "application/epub+zip";
+
+/**
+ * Starts the re-audit. The EPUB goes straight to S3 through a presigned URL (presign, PUT,
+ * confirm) and the API gets its `fileId`, as for the app's other uploads: a multipart EPUB
+ * upload can be rejected before it reaches the API. If presigning isn't available (500/400,
+ * e.g. S3 not configured in local development), it falls back to the multipart upload, the
+ * same fallback uploadService.uploadFile uses.
+ */
+async function startReaudit(jobId: string, file: File) {
+  const reauditPath = `/epub/job/${jobId}/reaudit`;
+  let presigned: Awaited<ReturnType<typeof uploadService.getPresignedUrl>>;
+  try {
+    presigned = await uploadService.getPresignedUrl(file.name, file.size, EPUB_CONTENT_TYPE);
+  } catch (err) {
+    if (isAxiosError(err) && (err.response?.status === 500 || err.response?.status === 400)) {
+      const formData = new FormData();
+      formData.append("file", file);
+      return api.post(reauditPath, formData, { headers: { "Content-Type": "multipart/form-data" } });
+    }
+    throw err;
+  }
+  await uploadService.uploadToS3(presigned.uploadUrl, file, undefined, EPUB_CONTENT_TYPE);
+  await uploadService.confirmUpload(presigned.fileId);
+  return api.post(reauditPath, { fileId: presigned.fileId });
+}
 
 export interface ReauditResult {
   originalIssues: number;
@@ -136,16 +165,7 @@ export const ReAuditSection: React.FC<ReAuditSectionProps> = ({
           setResult(demoResult);
           onReauditComplete(demoResult);
         } else {
-          const formData = new FormData();
-          formData.append("file", file);
-
-          const response = await api.post(
-            `/epub/job/${jobId}/reaudit`,
-            formData,
-            {
-              headers: { "Content-Type": "multipart/form-data" },
-            },
-          );
+          const response = await startReaudit(jobId, file);
 
           let backendData = response.data.data || response.data;
 

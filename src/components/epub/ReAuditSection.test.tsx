@@ -2,11 +2,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { ReAuditSection, REAUDIT_POLL_MS } from './ReAuditSection';
 import { api } from '@/services/api';
+import { uploadService } from '@/services/upload.service';
 
 vi.mock('@/services/api', () => ({ api: { post: vi.fn(), get: vi.fn() } }));
+vi.mock('@/services/upload.service', () => ({
+  uploadService: { getPresignedUrl: vi.fn(), uploadToS3: vi.fn(), confirmUpload: vi.fn() },
+}));
 
 const post = vi.mocked(api.post);
 const get = vi.mocked(api.get);
+const presign = vi.mocked(uploadService.getPresignedUrl);
+const putToS3 = vi.mocked(uploadService.uploadToS3);
+const confirm = vi.mocked(uploadService.confirmUpload);
+const PRESIGNED = { uploadUrl: 'https://s3.example.test/put', fileKey: 'uploads/t/k.epub', fileId: 'file-9', expiresIn: 900 };
 
 const DONE = {
   status: 200,
@@ -30,6 +38,9 @@ function upload() {
 describe('ReAuditSection', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    presign.mockResolvedValue(PRESIGNED);
+    putToS3.mockResolvedValue(undefined);
+    confirm.mockResolvedValue(undefined);
   });
   afterEach(() => vi.useRealTimers());
 
@@ -84,5 +95,43 @@ describe('ReAuditSection', () => {
     expect(await screen.findByText('Original remediation plan not found')).toBeInTheDocument();
     expect(screen.queryByText('Re-audit running…')).not.toBeInTheDocument();
     expect(screen.queryByText('Re-Audit Results')).not.toBeInTheDocument();
+  });
+
+  it('uploads the EPUB to S3 through a presigned URL (presign, PUT, confirm), then starts the re-audit with its fileId, not a multipart body', async () => {
+    post.mockResolvedValue(DONE as never);
+    render(<ReAuditSection jobId="job-1" pendingCount={12} onReauditComplete={vi.fn()} />);
+    upload();
+
+    expect(await screen.findByText('Re-Audit Results')).toBeInTheDocument();
+    expect(presign).toHaveBeenCalledWith('fixed.epub', 2, 'application/epub+zip');
+    expect(putToS3).toHaveBeenCalledWith(PRESIGNED.uploadUrl, expect.any(File), undefined, 'application/epub+zip');
+    expect(confirm).toHaveBeenCalledWith('file-9');
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith('/epub/job/job-1/reaudit', { fileId: 'file-9' });
+    // In that order: the re-audit starts only after the upload is confirmed.
+    expect(presign.mock.invocationCallOrder[0]).toBeLessThan(putToS3.mock.invocationCallOrder[0]);
+    expect(putToS3.mock.invocationCallOrder[0]).toBeLessThan(confirm.mock.invocationCallOrder[0]);
+    expect(confirm.mock.invocationCallOrder[0]).toBeLessThan(post.mock.invocationCallOrder[0]);
+  });
+
+  it('falls back to the multipart upload when presigning is unavailable (S3 not configured)', async () => {
+    presign.mockRejectedValue(Object.assign(new Error('presign failed'), { isAxiosError: true, response: { status: 500 } }));
+    post.mockResolvedValue(DONE as never);
+    render(<ReAuditSection jobId="job-1" pendingCount={12} onReauditComplete={vi.fn()} />);
+    upload();
+
+    expect(await screen.findByText('Re-Audit Results')).toBeInTheDocument();
+    expect(putToS3).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledWith('/epub/job/job-1/reaudit', expect.any(FormData), { headers: { 'Content-Type': 'multipart/form-data' } });
+  });
+
+  it('shows the error and starts no re-audit when the S3 upload fails', async () => {
+    putToS3.mockRejectedValue(new Error('Upload failed with status 403'));
+    render(<ReAuditSection jobId="job-1" pendingCount={12} onReauditComplete={vi.fn()} />);
+    upload();
+
+    expect(await screen.findByText('Upload failed with status 403')).toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
   });
 });
