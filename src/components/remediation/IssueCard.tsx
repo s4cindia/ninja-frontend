@@ -18,7 +18,7 @@ export interface AiAnalysis {
   id: string;
   jobId: string;
   issueId: string;
-  /** Stable identity of the finding this row was generated for (buildIssueFingerprint, backend). issue.id churns across re-audits; only shown when it matches the current issue's own fingerprint -- see QC brief Theme A (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md). Null on rows created before this column existed. */
+  /** Stable identity of the finding this row was generated for (buildIssueFingerprint, backend). issue.id churns across re-audits; only shown when it matches the current issue's own fingerprint -- see QC brief Theme A (internal 2026-11-23 QC brief). Null on rows created before this column existed. */
   issueFingerprint?: string | null;
   suggestionType: string;
   value: string | null;
@@ -47,7 +47,7 @@ export interface AiAnalysis {
    * identical finding anyway -- the change may not have taken effect or
    * may not have been saved. `status` is reset to its default (not
    * 'applied') whenever this is true. See QC brief Theme B
-   * (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md).
+   * (internal 2026-11-23 QC brief).
    */
   appliedButUnresolved?: boolean;
   /** Set the moment `status` transitions to 'applied'; null/undefined otherwise. */
@@ -58,7 +58,7 @@ export interface AiAnalysis {
    * "Keep short alt". NOT `status`: once the short-alt baseline
    * auto-applies, `status` is already 'applied', long before any human
    * has reviewed the long description. See QC brief Theme B3
-   * (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md).
+   * (internal 2026-11-23 QC brief).
    */
   manualReviewCompletedAt?: string | null;
   createdAt: string;
@@ -191,7 +191,7 @@ export function IssueCard({
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [failureExplanationOpen, setFailureExplanationOpen] = useState(false);
   const [editedValue, setEditedValue] = useState<string | null>(null);
-  // QC brief Theme B3 (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md):
+  // QC brief Theme B3 (internal 2026-11-23 QC brief):
   // defaults to the AI-drafted extendedAlt so "accept the draft as-is" is
   // a single click; null once the operator starts editing (render prefers
   // this over aiSuggestion.extendedAlt, same convention as editedValue).
@@ -517,8 +517,7 @@ export function IssueCard({
           className="mt-3 border-t border-current/10 pt-3"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* QC brief Theme B3 (docs/qc/2026-11-23-ninja-qc-karsaklian-
-              brief.md): requiresManualReview alone used to always mean
+          {/* QC brief Theme B3 (internal 2026-11-23 QC brief): requiresManualReview alone used to always mean
               "fully guidance-only, nothing auto-applied" -- now a row can
               ALSO have requiresManualReview: true with applyMode:
               'apply-to-pdf' and status: 'applied' (a short-alt baseline
@@ -694,8 +693,7 @@ export function IssueCard({
               {aiSuggestion.rationale && (
                 <p className="text-purple-500 mt-1 italic">{aiSuggestion.rationale}</p>
               )}
-              {/* QC brief Theme B3 (docs/qc/2026-11-23-ninja-qc-karsaklian-
-                  brief.md): status is already 'applied' the instant the
+              {/* QC brief Theme B3 (internal 2026-11-23 QC brief): status is already 'applied' the instant the
                   short-alt baseline auto-applies -- this is a DIFFERENT,
                   still-open state (the long description has not been
                   reviewed yet), distinct from a plain "Applied" row. */}

@@ -9,11 +9,11 @@ describe('buildCsv', () => {
         { label: 'Pages', value: (r: { title: string; pages: number }) => r.pages },
       ],
       rows: [
-        { title: 'Aulakh', pages: 295 },
-        { title: 'Acharya', pages: 144 },
+        { title: 'X10', pages: 295 },
+        { title: 'X12', pages: 144 },
       ],
     });
-    expect(csv).toBe('Title,Pages\r\nAulakh,295\r\nAcharya,144\r\n');
+    expect(csv).toBe('Title,Pages\r\nX10,295\r\nX12,144\r\n');
   });
 
   it('quotes fields containing commas, quotes, or newlines', () => {

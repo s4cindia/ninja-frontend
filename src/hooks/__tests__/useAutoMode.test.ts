@@ -236,7 +236,7 @@ describe('useAutoModeRoundHistory', () => {
     expect(result.current.data?.map(r => r.remaining)).toEqual([50, 45]);
   });
 
-  it('regression: real production data (Math_Olszewski_PDF.pdf, job 89re3fmGEiaXxRUXc5Mu9) -- 2 completed rounds sharing ONE cycleNumber must produce 2 rows, not 1', async () => {
+  it('regression: real production data (X1.pdf, job 89re3fmGEiaXxRUXc5Mu9) -- 2 completed rounds sharing ONE cycleNumber must produce 2 rows, not 1', async () => {
     mockService.getRemediationHistory.mockResolvedValue([
       {
         cycleNumber: 1,
