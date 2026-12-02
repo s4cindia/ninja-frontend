@@ -558,7 +558,7 @@ describe('PdfAuditResultsPage', () => {
                 status: 'PROCESSING',
                 type: 'PDF_ACCESSIBILITY',
                 progress: 45,
-                input: { fileName: 'FMHE_PDF.pdf' },
+                input: { fileName: 'X4.pdf' },
                 createdAt: '2024-01-15T10:00:00Z',
                 startedAt: '2024-01-15T10:00:05Z',
               },
@@ -571,7 +571,7 @@ describe('PdfAuditResultsPage', () => {
       renderWithRouter(jobId);
 
       expect(await screen.findByText('Audit in progress...')).toBeInTheDocument();
-      expect(await screen.findByText('FMHE_PDF.pdf')).toBeInTheDocument();
+      expect(await screen.findByText('X4.pdf')).toBeInTheDocument();
       // PdfJobProgressPanel's own "Timing" table header -- confirms the real
       // panel rendered, not just the filename line.
       expect(await screen.findByText('Timing')).toBeInTheDocument();
@@ -4110,7 +4110,7 @@ describe('PdfAuditResultsPage', () => {
     });
   });
 
-  // QC brief Theme A (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md):
+  // QC brief Theme A (internal 2026-11-23 QC brief):
   // issue.id is a per-run sequential counter reused by a different finding
   // on the next audit. getSuggestionForIssue only trusts the issueId-based
   // lookup when both sides' fingerprints agree, as a defense-in-depth layer

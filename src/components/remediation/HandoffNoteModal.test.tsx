@@ -22,7 +22,7 @@ const mockGetHandoffNote = pdfRemediationService.getHandoffNote as unknown as Re
 
 function buildNote(overrides?: Partial<HandoffNote>): HandoffNote {
   return {
-    fileName: 'Karsaklian_189165_9781606497623.pdf',
+    fileName: 'T1.pdf',
     generatedAt: '2026-11-17T12:00:00.000Z',
     score: 97,
     totalRemaining: 2,
@@ -75,7 +75,7 @@ describe('HandoffNoteModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /generate handoff note/i }));
 
     await waitFor(() => expect(mockGetHandoffNote).toHaveBeenCalledWith('job-1'));
-    await screen.findByText('Karsaklian_189165_9781606497623.pdf');
+    await screen.findByText('T1.pdf');
   });
 
   it('shows a loading state while the fetch is in flight', async () => {
@@ -132,7 +132,7 @@ describe('HandoffNoteModal', () => {
 
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /generate handoff note/i }));
-    await screen.findByText('Karsaklian_189165_9781606497623.pdf');
+    await screen.findByText('T1.pdf');
 
     fireEvent.click(screen.getByRole('button', { name: /copy/i }));
 
@@ -146,12 +146,12 @@ describe('HandoffNoteModal', () => {
 
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /generate handoff note/i }));
-    await screen.findByText('Karsaklian_189165_9781606497623.pdf');
+    await screen.findByText('T1.pdf');
 
     rerender(<HandoffNoteModal isOpen={false} onClose={vi.fn()} jobId="job-1" />);
     rerender(<HandoffNoteModal isOpen onClose={vi.fn()} jobId="job-1" />);
 
-    expect(screen.queryByText('Karsaklian_189165_9781606497623.pdf')).not.toBeInTheDocument();
+    expect(screen.queryByText('T1.pdf')).not.toBeInTheDocument();
     expect(screen.getByRole('checkbox')).not.toBeChecked();
   });
 
@@ -170,7 +170,7 @@ describe('HandoffNoteModal', () => {
 
     fireEvent.click(screen.getByRole('checkbox'));
     fireEvent.click(screen.getByRole('button', { name: /generate handoff note/i }));
-    await screen.findByText('Karsaklian_189165_9781606497623.pdf');
+    await screen.findByText('T1.pdf');
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();

@@ -818,7 +818,7 @@ export const PdfAuditResultsPage: React.FC = () => {
     return map;
   }, [auditResult]);
 
-  // QC brief Theme A (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md): issue.id
+  // QC brief Theme A (internal 2026-11-23 QC brief): issue.id
   // is a per-run sequential counter that can be reused by a different finding
   // on the next audit, so a suggestion keyed by the old id can be stale.
   // Defense-in-depth on top of the backend's own stale-row clearing

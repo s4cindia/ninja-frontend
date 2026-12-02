@@ -18,8 +18,8 @@ describe('renderMarkdown', () => {
     const md = [
       '| Title | Pages | Zones |',
       '|-------|-------|-------|',
-      '| Aulakh | 295 | 3045 |',
-      '| Acharya | 144 | 3776 |',
+      '| X10 | 295 | 3045 |',
+      '| X12 | 144 | 3776 |',
     ].join('\n');
     const html = renderMarkdown(md);
 
@@ -33,7 +33,7 @@ describe('renderMarkdown', () => {
     expect(html).toContain('>Pages</th>');
     // Body rows rendered as td
     expect(html).toContain('<tbody>');
-    expect(html).toContain('>Aulakh</td>');
+    expect(html).toContain('>X10</td>');
     expect(html).toContain('>295</td>');
     // Alignment separator row is not rendered
     expect(html).not.toMatch(/-{3,}/);
@@ -121,7 +121,7 @@ describe('renderMarkdown', () => {
     const md = [
       '| Title | Pages | Zones',
       '|-------|-------|-------',
-      '| Aulakh | 295 | 3045',
+      '| X10 | 295 | 3045',
     ].join('\n');
     const html = renderMarkdown(md);
     // All three header columns render as <th>
@@ -129,7 +129,7 @@ describe('renderMarkdown', () => {
     expect(html).toContain('>Pages</th>');
     expect(html).toContain('>Zones</th>');
     // All three body cells render too
-    expect(html).toContain('>Aulakh</td>');
+    expect(html).toContain('>X10</td>');
     expect(html).toContain('>295</td>');
     expect(html).toContain('>3045</td>');
   });
@@ -174,12 +174,12 @@ describe('renderMarkdown', () => {
       '',
       '| Title | Pages |',
       '|-------|-------|',
-      '| Aulakh | 295 |',
+      '| X10 | 295 |',
       '',
       '## Recommendations',
       '',
       '1. Implement throughput caps',
-      '2. Mandatory re-review for Boyd-Hamill',
+      '2. Mandatory re-review for X11',
       '',
       'Final paragraph.',
     ].join('\n');

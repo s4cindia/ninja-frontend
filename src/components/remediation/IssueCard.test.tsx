@@ -628,7 +628,7 @@ describe('IssueCard', () => {
     });
   });
 
-  // QC brief Theme B (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md): a fix
+  // QC brief Theme B (internal 2026-11-23 QC brief): a fix
   // was applied but a later audit re-detected the identical finding --
   // resolveSuggestionStatus resets status away from 'applied' and sets this
   // flag instead, so the card must surface it as its own warning, distinct
@@ -688,7 +688,7 @@ describe('IssueCard', () => {
     });
   });
 
-  // QC brief Theme B3 (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md): a
+  // QC brief Theme B3 (internal 2026-11-23 QC brief): a
   // requiresManualReview row whose short-alt baseline already auto-applied
   // (status 'applied') but whose long description no human has reviewed
   // yet (manualReviewCompletedAt is null) -- a distinct, still-open state

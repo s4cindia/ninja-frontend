@@ -21,7 +21,7 @@
  *     — fetches once on mount and is safe to pass a constant
  *     remediationCycleInProgress=false, since there's no in-progress cycle
  *     to transition out of for an item that's already done. Renders
- *     nothing if there's no history (e.g. FMHE never reached remediation).
+ *     nothing if there's no history (e.g. X4 never reached remediation).
  *
  * "View Full Results" navigates to /pdf/audit/:jobId -- the existing
  * single-file PdfAuditResultsPage, completely unmodified. That page is

@@ -120,7 +120,7 @@ export interface PdfAuditIssue {
    * on the next audit). Computed server-side by buildIssueFingerprint and
    * matched against AiAnalysis.issueFingerprint so a suggestion is only
    * shown for the issue it actually belongs to -- see QC brief Theme A
-   * (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md).
+   * (internal 2026-11-23 QC brief).
    */
   fingerprint?: string;
   /** Recommended remediation action */

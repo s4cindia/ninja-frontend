@@ -77,7 +77,7 @@ describe('deriveCurrentRoundPhase', () => {
     expect(result).toEqual({ label: 'Analyzing issues', since: '2026-10-22T10:10:00.000Z' });
   });
 
-  it('regression: real production data (Math_Olszewski_PDF.pdf, job 89re3fmGEiaXxRUXc5Mu9) -- round 2 in progress must not get stuck reporting round 1\'s already-completed reaudit', () => {
+  it('regression: real production data (X1.pdf, job 89re3fmGEiaXxRUXc5Mu9) -- round 2 in progress must not get stuck reporting round 1\'s already-completed reaudit', () => {
     // Auto Mode's remediation-cycle lock is held for the WHOLE run, not
     // re-acquired per round -- both rounds genuinely share cycleNumber: 1
     // in the real backend response. A naive .find() (first match) over
