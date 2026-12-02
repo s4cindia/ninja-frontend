@@ -24,6 +24,8 @@ import { QuickRating } from '../feedback';
 import { SourceBadge, SummaryBySource, ViewInContextButton, RemediationGuidance, ScoreTooltip, PublisherProfileBadge, BoilerplateSuggestion, isBoilerplateCode, GroupedIssueRow, groupIssues, HeuristicMarker, isHeuristicCode, calculateScoreBreakdown } from '../audit';
 import type { SummaryBySourceData, PublisherProfile } from '../audit';
 import { cn } from '@/utils/cn';
+import type { ScoreCompleteness } from '@/utils/epubScoreCompleteness';
+import { ScoreIncompleteNote } from './ScoreIncompleteNote';
 import { getWcagUrl, getWcagTooltip, formatWcagLabel } from '@/utils/wcag';
 
 type Severity = 'critical' | 'serious' | 'moderate' | 'minor';
@@ -59,6 +61,8 @@ interface AuditResult {
   issues: AuditIssue[];
   summaryBySource?: SummaryBySourceData;
   publisherProfile?: PublisherProfile | null;
+  /** Incomplete when Ace didn't run: the score must say so (never shown as a plain score). */
+  scoreCompleteness?: ScoreCompleteness;
   stats?: {
     byFixType?: {
       auto: number;
@@ -508,6 +512,7 @@ export const EPUBAuditResults: React.FC<EPUBAuditResultsProps> = ({
               </div>
             </ScoreTooltip>
             <p className="mt-3 font-medium text-gray-900">Accessibility Score</p>
+            <ScoreIncompleteNote completeness={result.scoreCompleteness} className="mt-1 text-center" />
             <div className="flex items-center gap-2 mt-2">
               <Badge variant={isValid ? 'success' : 'error'} size="sm">
                 {isValid ? `Valid ${fileType.toUpperCase()}` : `Invalid ${fileType.toUpperCase()}`}
