@@ -70,6 +70,16 @@ export interface AutoModeStatusResponse {
    * useAutoModeStatus's own doc comment for why the frontend needs this.
    */
   pendingFullAutoMode?: boolean;
+  /**
+   * Set only while autoStopReason is 'interrupted' (ninja-backend#962/#963):
+   * when a server restart stopped the run, and at which step (e.g.
+   * 'before_round', 'ai_analysis', 'apply_fixes', 'after_save', 'reaudit').
+   * The backend resumes the run on its own about 2 minutes after
+   * autoInterruptedAt, after which autoStatus is 'running' again. Optional so
+   * an older backend still type-checks.
+   */
+  autoInterruptedAt?: string | null;
+  autoInterruptedStage?: string | null;
 }
 
 /**

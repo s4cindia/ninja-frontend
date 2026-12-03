@@ -2,13 +2,15 @@
  * Comparison Study "Auto Mode" — job-scoped hooks
  */
 
+import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { getErrorMessage } from '@/services/api';
 import { pdfAutoModeService } from '@/services/pdfAutoMode.service';
 import type { StartAutoModeOverrides } from '@/services/pdfAutoMode.service';
 import { pdfRemediationService } from '@/services/pdf-remediation.service';
 import { msBetween } from '@/utils/pdfPhaseStepper';
 import type { RemediationHistoryRun, RemediationHistoryEvent } from '@/types/pdf-remediation.types';
-import type { JobSettingsResponse, UpdateJobEpubSettingsBody, UpdateJobSettingsBody } from '@/types/pdfAutoMode.types';
+import type { AutoModeStatusResponse, JobSettingsResponse, UpdateJobEpubSettingsBody, UpdateJobSettingsBody } from '@/types/pdfAutoMode.types';
 
 export type { StartAutoModeOverrides };
 
@@ -83,9 +85,44 @@ export function useAutoModeStatus(jobId: string | undefined) {
     queryKey: STATUS_KEY(jobId ?? ''),
     queryFn: () => pdfAutoModeService.getAutoModeStatus(jobId!),
     enabled: !!jobId,
-    refetchInterval: (query) =>
-      query.state.data?.autoStatus === 'running' || query.state.data?.pendingFullAutoMode ? 5000 : false,
+    refetchInterval: (query) => autoModeStatusPollInterval(query.state.data),
   });
+}
+
+/** Poll cadence while a run interrupted by a server restart waits to be resumed. */
+export const AUTO_MODE_RESUME_POLL_MS = 15000;
+
+/**
+ * How often useAutoModeStatus polls, from the latest status: every 5 s while
+ * running (or a Full Auto Mode start is pending); every 15 s while the run is
+ * stopped with autoStopReason 'interrupted', since the backend resumes it on
+ * its own (ninja-backend#962/#963) and an open page must notice that without
+ * a refresh; otherwise not at all.
+ */
+export function autoModeStatusPollInterval(data: AutoModeStatusResponse | undefined): number | false {
+  if (data?.autoStatus === 'running' || data?.pendingFullAutoMode) return 5000;
+  if (data?.autoStatus === 'stopped' && data.autoStopReason === 'interrupted') return AUTO_MODE_RESUME_POLL_MS;
+  return false;
+}
+
+/**
+ * Start Auto Remediation's error text. A 409 AUTO_MODE_INTERRUPTED_RECENTLY
+ * means a server restart interrupted the previous run moments ago and the
+ * backend is about to resume it, so say that instead of a bare conflict.
+ */
+export function autoModeStartErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const body = error.response?.data as
+      | { error?: { code?: string; details?: { retryAfterSec?: number } } }
+      | undefined;
+    if (error.response?.status === 409 && body?.error?.code === 'AUTO_MODE_INTERRUPTED_RECENTLY') {
+      const wait = body.error.details?.retryAfterSec;
+      return 'The previous run was interrupted by a server restart and will resume automatically'
+        + (typeof wait === 'number' && wait > 0 ? ` in about ${Math.ceil(wait)} s` : ' shortly')
+        + '. There is no need to start it again.';
+    }
+  }
+  return getErrorMessage(error);
 }
 
 export interface AutoModeRound {

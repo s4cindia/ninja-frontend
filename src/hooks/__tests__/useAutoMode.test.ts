@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createElement } from 'react';
-import { useAutoModeRoundHistory, useStartAutoMode, useBudgetEstimate, useRemediationHistory, useJobSettings, useUpdateJobSettings, useAutoModeStatus } from '../useAutoMode';
+import { AxiosError, AxiosHeaders } from 'axios';
+import { useAutoModeRoundHistory, useStartAutoMode, useBudgetEstimate, useRemediationHistory, useJobSettings, useUpdateJobSettings, useAutoModeStatus, autoModeStatusPollInterval, autoModeStartErrorMessage, AUTO_MODE_RESUME_POLL_MS } from '../useAutoMode';
 import { pdfRemediationService } from '@/services/pdf-remediation.service';
 import { pdfAutoModeService } from '@/services/pdfAutoMode.service';
 import type { RemediationHistoryRun, RemediationHistoryEvent } from '@/types/pdf-remediation.types';
@@ -459,6 +460,99 @@ describe('useAutoModeStatus polling', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('useAutoModeStatus polling: run interrupted by a server restart (ninja-backend#962/#963)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('keeps polling every 15s while the run is stopped as interrupted (resume pending), then at 5s once the backend resumes it', async () => {
+    vi.useFakeTimers();
+    try {
+      mockAutoModeService.getAutoModeStatus
+        .mockResolvedValueOnce(statusResponse({ mode: 'auto', autoStatus: 'stopped', autoStopReason: 'interrupted', autoRoundsCompleted: 2 }))
+        .mockResolvedValueOnce(statusResponse({ mode: 'auto', autoStatus: 'stopped', autoStopReason: 'interrupted', autoRoundsCompleted: 2 }))
+        .mockResolvedValue(statusResponse({ mode: 'auto', autoStatus: 'running', autoRoundsCompleted: 2 }));
+
+      const { result } = renderHook(() => useAutoModeStatus('job-1'), { wrapper: createWrapper() });
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(mockAutoModeService.getAutoModeStatus).toHaveBeenCalledTimes(1);
+
+      // Not the 5s running cadence...
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(mockAutoModeService.getAutoModeStatus).toHaveBeenCalledTimes(1);
+      // ...but it does keep checking.
+      await act(async () => { await vi.advanceTimersByTimeAsync(AUTO_MODE_RESUME_POLL_MS - 5000); });
+      expect(mockAutoModeService.getAutoModeStatus).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(AUTO_MODE_RESUME_POLL_MS); });
+      expect(mockAutoModeService.getAutoModeStatus).toHaveBeenCalledTimes(3);
+      expect(result.current.data?.autoStatus).toBe('running');
+
+      // Resumed: back to the 5s running cadence.
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(mockAutoModeService.getAutoModeStatus).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['manual_stop', 'interrupted_too_often', 'converged', 'error'] as const)(
+    'does not poll once the run is stopped for any other reason (%s)',
+    async (reason) => {
+      vi.useFakeTimers();
+      try {
+        mockAutoModeService.getAutoModeStatus.mockResolvedValue(
+          statusResponse({ mode: 'auto', autoStatus: 'stopped', autoStopReason: reason }),
+        );
+
+        renderHook(() => useAutoModeStatus('job-1'), { wrapper: createWrapper() });
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(AUTO_MODE_RESUME_POLL_MS * 3); });
+        expect(mockAutoModeService.getAutoModeStatus).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+});
+
+describe('autoModeStatusPollInterval', () => {
+  it('maps each state to its cadence', () => {
+    expect(autoModeStatusPollInterval(undefined)).toBe(false);
+    expect(autoModeStatusPollInterval(statusResponse({ autoStatus: 'running' }))).toBe(5000);
+    expect(autoModeStatusPollInterval(statusResponse({ pendingFullAutoMode: true }))).toBe(5000);
+    expect(autoModeStatusPollInterval(statusResponse({ autoStatus: 'stopped', autoStopReason: 'interrupted' }))).toBe(AUTO_MODE_RESUME_POLL_MS);
+    expect(autoModeStatusPollInterval(statusResponse({ autoStatus: 'stopped', autoStopReason: 'interrupted_too_often' }))).toBe(false);
+  });
+});
+
+describe('autoModeStartErrorMessage', () => {
+  function axios409(code: string, details?: unknown, message = 'backend message'): AxiosError {
+    const err = new AxiosError('Request failed with status code 409', 'ERR_BAD_REQUEST');
+    err.response = {
+      status: 409,
+      statusText: 'Conflict',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+      data: { success: false, error: { code, message, ...(details ? { details } : {}) } },
+    };
+    return err;
+  }
+
+  it('explains a 409 AUTO_MODE_INTERRUPTED_RECENTLY as an automatic resume, with the wait when the backend gives one', () => {
+    expect(autoModeStartErrorMessage(axios409('AUTO_MODE_INTERRUPTED_RECENTLY', { retryAfterSec: 42.3 }))).toBe(
+      'The previous run was interrupted by a server restart and will resume automatically in about 43 s. There is no need to start it again.',
+    );
+    expect(autoModeStartErrorMessage(axios409('AUTO_MODE_INTERRUPTED_RECENTLY'))).toMatch(/resume automatically shortly/);
+  });
+
+  it('falls back to the backend message for any other error', () => {
+    expect(autoModeStartErrorMessage(axios409('REMEDIATION_CYCLE_IN_PROGRESS', undefined, 'Another cycle is running'))).toBe('Another cycle is running');
+    expect(autoModeStartErrorMessage(new Error('boom'))).toBe('boom');
   });
 });
 

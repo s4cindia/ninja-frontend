@@ -16,6 +16,11 @@ export type AutoModeStopReason =
   | 'manual_stop'    // operator called the /stop endpoint
   | 'stalled'        // no progress being made
   | 'error'          // the loop itself failed
+  // A server restart stopped the run at a safe point; the backend resumes it
+  // automatically about 2 minutes later (ninja-backend#962/#963).
+  | 'interrupted'
+  // Interrupted again after already being resumed 3 times; not resumed.
+  | 'interrupted_too_often'
   | null;
 
 /**

@@ -92,7 +92,7 @@ import { cn } from '@/utils/cn';
 import { validateJobId } from '@/utils/validation';
 import { useCreateRemediationPlan } from '@/hooks/usePdfRemediation';
 import { useComparisonTrial, useInvalidateComparisonTrial } from '@/hooks/useComparisonStudy';
-import { useAutoModeStatus, useAutoModeRoundHistory, useStartAutoMode, useStopAutoMode, useRemediationHistory, useBudgetEstimate, useJobSettings } from '@/hooks/useAutoMode';
+import { useAutoModeStatus, useAutoModeRoundHistory, useStartAutoMode, useStopAutoMode, useRemediationHistory, useBudgetEstimate, useJobSettings, autoModeStartErrorMessage } from '@/hooks/useAutoMode';
 import { useStructureTags, useRetagStructureElement } from '@/hooks/useStructureTags';
 import { useApplyProgress } from '@/hooks/useApplyProgress';
 import { AutoModeStatusCard } from '@/components/pdf/AutoModeStatusCard';
@@ -1806,7 +1806,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                 variant="primary"
                 size="sm"
                 onClick={() => startAutoMode.mutate(undefined, {
-                  onError: (err) => toast.error(getErrorMessage(err)),
+                  onError: (err) => toast.error(autoModeStartErrorMessage(err)),
                 })}
                 disabled={
                   startAutoMode.isPending ||
@@ -1910,7 +1910,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                 </div>
                 <AutoModeStartControl
                   onStart={(overrides) => startAutoMode.mutate(overrides, {
-                    onError: (err) => toast.error(getErrorMessage(err)),
+                    onError: (err) => toast.error(autoModeStartErrorMessage(err)),
                   })}
                   isPending={startAutoMode.isPending}
                   disabled={remediationCycleActive || autoModeStatusQuery.data?.autoStatus === 'running'}
