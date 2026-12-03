@@ -28,7 +28,7 @@ function status(overrides?: Partial<AutoModeStatusResponse>): AutoModeStatusResp
 
 function renderCard(
   overrides?: Partial<AutoModeStatusResponse>,
-  props?: { isStopping?: boolean; stopError?: unknown; stopSucceeded?: boolean; rounds?: AutoModeRound[]; applyProgress?: ApplyProgressState; currentPhase?: CurrentRoundPhase | null }
+  props?: { isStopping?: boolean; stopError?: unknown; stopSucceeded?: boolean; rounds?: AutoModeRound[]; applyProgress?: ApplyProgressState; currentPhase?: CurrentRoundPhase | null; batchItem?: boolean }
 ) {
   const onStop = vi.fn();
   const utils = render(
@@ -41,6 +41,7 @@ function renderCard(
       rounds={props?.rounds ?? []}
       applyProgress={props?.applyProgress}
       currentPhase={props?.currentPhase}
+      batchItem={props?.batchItem}
     />
   );
   return { onStop, ...utils };
@@ -292,10 +293,26 @@ describe('AutoModeStatusCard', () => {
       expect(screen.queryByText(/round 3 in progress/i)).not.toBeInTheDocument();
     });
 
-    it('omits the detail line when the backend sends no stage or time', () => {
-      renderCard({ ...interrupted, autoInterruptedStage: null, autoInterruptedAt: null });
-      expect(screen.queryByText(/Interrupted (between|during|before|while|after|at) /)).not.toBeInTheDocument();
+    it('omits the step when the backend sends no stage', () => {
+      renderCard({ ...interrupted, autoInterruptedStage: null });
+      expect(screen.queryByText(/Interrupted (between|during|before|while|after) /)).not.toBeInTheDocument();
+      expect(screen.getByText(/Interrupted at /)).toBeInTheDocument();
       expect(screen.getByText(/resuming automatically/i)).toBeInTheDocument();
+    });
+
+    it('on a batch item, says the batch will retry it, with no resume and no cancel button', () => {
+      renderCard(interrupted, { batchItem: true });
+      expect(screen.getByText('Interrupted — the batch will retry it.')).toBeInTheDocument();
+      expect(screen.getByText(/2 of 10 rounds, \$0\.42 of \$2\.00 spent/)).toBeInTheDocument();
+      expect(screen.queryByText(/resuming automatically/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /cancel automatic resume/i })).not.toBeInTheDocument();
+    });
+
+    it('uses the batch wording once the backend has cancelled the resume for the batch (no autoInterruptedAt), even outside the batch view', () => {
+      renderCard({ ...interrupted, autoInterruptedStage: null, autoInterruptedAt: null });
+      expect(screen.getByText('Interrupted — the batch will retry it.')).toBeInTheDocument();
+      expect(screen.queryByText(/resuming automatically/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /cancel automatic resume/i })).not.toBeInTheDocument();
     });
 
     it('offers to cancel the automatic resume via the Stop handler', () => {

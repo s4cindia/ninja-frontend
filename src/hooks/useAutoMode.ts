@@ -93,15 +93,29 @@ export function useAutoModeStatus(jobId: string | undefined) {
 export const AUTO_MODE_RESUME_POLL_MS = 15000;
 
 /**
+ * True while a run interrupted by a server restart is waiting for the
+ * backend's automatic resume. The status API reports such a run as stopped /
+ * 'interrupted' WITH autoInterruptedAt (ninja-backend#962). A batch item's
+ * run is never resumed automatically: the batch cancels the resume right
+ * away and retries the item itself, and the API then reports stopped /
+ * 'interrupted' with autoInterruptedAt null (ninja-backend#963), so this is
+ * false for it.
+ */
+export function isAutoModeResumePending(data: AutoModeStatusResponse | undefined): boolean {
+  return data?.autoStatus === 'stopped' && data.autoStopReason === 'interrupted' && !!data.autoInterruptedAt;
+}
+
+/**
  * How often useAutoModeStatus polls, from the latest status: every 5 s while
- * running (or a Full Auto Mode start is pending); every 15 s while the run is
- * stopped with autoStopReason 'interrupted', since the backend resumes it on
- * its own (ninja-backend#962/#963) and an open page must notice that without
- * a refresh; otherwise not at all.
+ * running (or a Full Auto Mode start is pending); every 15 s while an
+ * interrupted run waits for its automatic resume (isAutoModeResumePending),
+ * since the backend resumes it on its own (ninja-backend#962/#963) and an
+ * open page must notice that without a refresh; otherwise not at all (this
+ * includes a batch item's interrupted run: the batch retries it instead).
  */
 export function autoModeStatusPollInterval(data: AutoModeStatusResponse | undefined): number | false {
   if (data?.autoStatus === 'running' || data?.pendingFullAutoMode) return 5000;
-  if (data?.autoStatus === 'stopped' && data.autoStopReason === 'interrupted') return AUTO_MODE_RESUME_POLL_MS;
+  if (isAutoModeResumePending(data)) return AUTO_MODE_RESUME_POLL_MS;
   return false;
 }
 

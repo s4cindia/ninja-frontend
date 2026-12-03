@@ -472,8 +472,8 @@ describe('useAutoModeStatus polling: run interrupted by a server restart (ninja-
     vi.useFakeTimers();
     try {
       mockAutoModeService.getAutoModeStatus
-        .mockResolvedValueOnce(statusResponse({ mode: 'auto', autoStatus: 'stopped', autoStopReason: 'interrupted', autoRoundsCompleted: 2 }))
-        .mockResolvedValueOnce(statusResponse({ mode: 'auto', autoStatus: 'stopped', autoStopReason: 'interrupted', autoRoundsCompleted: 2 }))
+        .mockResolvedValueOnce(statusResponse({ mode: 'auto', autoStatus: 'stopped', autoStopReason: 'interrupted', autoInterruptedAt: '2026-12-03T08:00:00.000Z', autoRoundsCompleted: 2 }))
+        .mockResolvedValueOnce(statusResponse({ mode: 'auto', autoStatus: 'stopped', autoStopReason: 'interrupted', autoInterruptedAt: '2026-12-03T08:00:00.000Z', autoRoundsCompleted: 2 }))
         .mockResolvedValue(statusResponse({ mode: 'auto', autoStatus: 'running', autoRoundsCompleted: 2 }));
 
       const { result } = renderHook(() => useAutoModeStatus('job-1'), { wrapper: createWrapper() });
@@ -494,6 +494,23 @@ describe('useAutoModeStatus polling: run interrupted by a server restart (ninja-
       // Resumed: back to the 5s running cadence.
       await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
       expect(mockAutoModeService.getAutoModeStatus).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not poll for a batch item\'s interrupted run: the batch cancelled the resume (no autoInterruptedAt) and retries the item itself', async () => {
+    vi.useFakeTimers();
+    try {
+      mockAutoModeService.getAutoModeStatus.mockResolvedValue(
+        statusResponse({ mode: 'auto', autoStatus: 'stopped', autoStopReason: 'interrupted', autoInterruptedAt: null }),
+      );
+
+      renderHook(() => useAutoModeStatus('job-1'), { wrapper: createWrapper() });
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(AUTO_MODE_RESUME_POLL_MS * 3); });
+      expect(mockAutoModeService.getAutoModeStatus).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
@@ -525,7 +542,9 @@ describe('autoModeStatusPollInterval', () => {
     expect(autoModeStatusPollInterval(undefined)).toBe(false);
     expect(autoModeStatusPollInterval(statusResponse({ autoStatus: 'running' }))).toBe(5000);
     expect(autoModeStatusPollInterval(statusResponse({ pendingFullAutoMode: true }))).toBe(5000);
-    expect(autoModeStatusPollInterval(statusResponse({ autoStatus: 'stopped', autoStopReason: 'interrupted' }))).toBe(AUTO_MODE_RESUME_POLL_MS);
+    expect(autoModeStatusPollInterval(statusResponse({ autoStatus: 'stopped', autoStopReason: 'interrupted', autoInterruptedAt: '2026-12-03T08:00:00.000Z' }))).toBe(AUTO_MODE_RESUME_POLL_MS);
+    // A batch item's interrupted run: the batch cancelled the resume (no autoInterruptedAt), so nothing to wait for.
+    expect(autoModeStatusPollInterval(statusResponse({ autoStatus: 'stopped', autoStopReason: 'interrupted', autoInterruptedAt: null }))).toBe(false);
     expect(autoModeStatusPollInterval(statusResponse({ autoStatus: 'stopped', autoStopReason: 'interrupted_too_often' }))).toBe(false);
   });
 });

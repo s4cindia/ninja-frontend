@@ -133,6 +133,7 @@ export function PdfBatchItemProgressDetail({ item }: PdfBatchItemProgressDetailP
             stopSucceeded={stopMutation.isSuccess}
             rounds={roundHistoryQuery.data ?? []}
             currentPhase={currentPhase}
+            batchItem
           />
         </div>
       )}
