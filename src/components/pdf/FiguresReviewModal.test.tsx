@@ -1,0 +1,271 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+import { FiguresReviewModal } from './FiguresReviewModal';
+import type { FigureAltReviewItem } from '@/types/figureAltReview.types';
+
+vi.mock('react-hot-toast', () => ({
+  default: { success: vi.fn(), error: vi.fn() },
+}));
+import toast from 'react-hot-toast';
+
+// The crop preview renders react-pdf's Document/Page against a real PDF
+// URL -- its own rendering is covered by FigureCropPreview.test.tsx; here
+// it's just noise, so it's stubbed to a fixed placeholder.
+vi.mock('./FigureCropPreview', () => ({
+  FigureCropPreview: () => <div data-testid="figure-crop-preview" />,
+}));
+
+const mockMutateAsync = vi.fn();
+vi.mock('@/hooks/useFigureAltReview', () => ({
+  useFigures: vi.fn(),
+  useUpdateFigureAlt: vi.fn(() => ({ mutateAsync: mockMutateAsync, isPending: false })),
+}));
+import { useFigures, useUpdateFigureAlt } from '@/hooks/useFigureAltReview';
+const mockUseFigures = vi.mocked(useFigures);
+const mockUseUpdateFigureAlt = vi.mocked(useUpdateFigureAlt);
+
+function createFigure(overrides: Partial<FigureAltReviewItem> = {}): FigureAltReviewItem {
+  return {
+    ref: '10-0',
+    pageNumber: 1,
+    bbox: { x: 0, y: 0, width: 100, height: 80, pageWidth: 612, pageHeight: 792 },
+    alt: 'A sample chart showing quarterly results',
+    longDescription: null,
+    hasLongDescription: false,
+    caption: 'Figure 1',
+    flags: { missing: false, generic: false, short: false, onManualReviewList: false },
+    lastEditedBy: null,
+    lastEditedAt: null,
+    ...overrides,
+  };
+}
+
+function createWrapper() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+  };
+}
+
+const defaultProps = {
+  isOpen: true,
+  onClose: vi.fn(),
+  jobId: 'job-1',
+  pdfUrl: 'https://example.com/test.pdf',
+  disabled: false,
+};
+
+describe('FiguresReviewModal', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockUseUpdateFigureAlt.mockReturnValue({
+      mutateAsync: mockMutateAsync,
+      isPending: false,
+    } as unknown as ReturnType<typeof useUpdateFigureAlt>);
+  });
+
+  it('renders mixed flag states and groups them by the attention filter', () => {
+    const figures = [
+      createFigure({ ref: '1-0', alt: null, flags: { missing: true, generic: false, short: false, onManualReviewList: false } }),
+      createFigure({ ref: '2-0', alt: 'image', flags: { missing: false, generic: true, short: false, onManualReviewList: false } }),
+      createFigure({ ref: '3-0', alt: 'ok', flags: { missing: false, generic: false, short: true, onManualReviewList: false } }),
+      createFigure({ ref: '4-0', flags: { missing: false, generic: false, short: false, onManualReviewList: true } }),
+      createFigure({ ref: '5-0', alt: 'A clean, fully-described figure with no issues at all' }),
+    ];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+
+    expect(screen.getByText('Needs attention (4)')).toBeInTheDocument();
+    expect(screen.getByText('All (5)')).toBeInTheDocument();
+    expect(screen.getByText('Missing alt text')).toBeInTheDocument();
+    expect(screen.getByText('Generic alt text')).toBeInTheDocument();
+    expect(screen.getByText('Very short')).toBeInTheDocument();
+    expect(screen.getByText('Flagged for manual review')).toBeInTheDocument();
+    // The clean figure has no flag badges and isn't shown under the default filter.
+    expect(screen.queryByDisplayValue('A clean, fully-described figure with no issues at all')).not.toBeInTheDocument();
+  });
+
+  it('shows every figure, including clean ones, under the "All" filter', async () => {
+    const user = userEvent.setup();
+    const figures = [
+      createFigure({ ref: '1-0', alt: null, flags: { missing: true, generic: false, short: false, onManualReviewList: false } }),
+      createFigure({ ref: '5-0', alt: 'A clean, fully-described figure with no issues at all' }),
+    ];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (2)'));
+
+    expect(screen.getByDisplayValue('A clean, fully-described figure with no issues at all')).toBeInTheDocument();
+  });
+
+  it('saves an edited alt text and shows a success toast', async () => {
+    const user = userEvent.setup();
+    mockMutateAsync.mockResolvedValue({ ref: '1-0', pageNumber: 1, alt: 'A newly described chart', before: null, editedAt: '2026-12-10T00:00:00.000Z' });
+    const figures = [createFigure({ ref: '1-0', alt: 'A sample chart showing quarterly results' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.clear(textarea);
+    await user.type(textarea, 'A newly described chart');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(mockMutateAsync).toHaveBeenCalledWith({
+        ref: '1-0',
+        payload: { alt: 'A newly described chart', longDescription: undefined },
+      });
+    });
+    expect(toast.success).toHaveBeenCalledWith('Alt text saved');
+  });
+
+  it('disables Save and shows a validation message for empty alt text', async () => {
+    const user = userEvent.setup();
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.clear(textarea);
+
+    expect(screen.getByText('Alt text is required.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(mockMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('disables every row and shows the paused message while a remediation cycle is active', async () => {
+    const user = userEvent.setup();
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} disabled disabledMessage="Applying fixes is still in progress." />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    expect(screen.getByText('Applying fixes is still in progress.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Alt text')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it('shows the query error state when the figures list fails to load', () => {
+    mockUseFigures.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error('Failed to load figures'),
+    } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+
+    expect(screen.getByText('Failed to load figures')).toBeInTheDocument();
+  });
+
+  it('shows an error toast and keeps the edit when saving fails', async () => {
+    const user = userEvent.setup();
+    mockMutateAsync.mockRejectedValue(new Error('alt text is too generic to save'));
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.clear(textarea);
+    await user.type(textarea, 'image');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('alt text is too generic to save');
+    });
+    // The failed save doesn't clear the operator's edit.
+    expect(screen.getByLabelText('Alt text')).toHaveValue('image');
+  });
+
+  it('gives the long-description field a real associated label, not just a placeholder', async () => {
+    const user = userEvent.setup();
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+    await user.click(screen.getByRole('button', { name: 'Add a long description' }));
+
+    expect(screen.getByLabelText('Long description')).toBeInTheDocument();
+  });
+
+  it('announces a successful save through an aria-live region', async () => {
+    const user = userEvent.setup();
+    mockMutateAsync.mockResolvedValue({ ref: '1-0', pageNumber: 4, alt: 'A newly described chart', before: null, editedAt: '2026-12-10T00:00:00.000Z' });
+    const figures = [createFigure({ ref: '1-0', pageNumber: 4, alt: 'A sample chart showing quarterly results' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.clear(textarea);
+    await user.type(textarea, 'A newly described chart');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Alt text saved for the figure on page 4.');
+    });
+  });
+
+  it('announces a failed save through the same aria-live region', async () => {
+    const user = userEvent.setup();
+    mockMutateAsync.mockRejectedValue(new Error('alt text is too generic to save'));
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.clear(textarea);
+    await user.type(textarea, 'image');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('alt text is too generic to save');
+    });
+  });
+
+  it('closes on Escape, same as every other modal in this app', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    mockUseFigures.mockReturnValue({ data: [], isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} onClose={onClose} />, { wrapper: createWrapper() });
+    await user.keyboard('{Escape}');
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the Save button in the normal tab order once there is something to save', async () => {
+    const user = userEvent.setup();
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.type(textarea, ' edited');
+    const saveButton = screen.getByRole('button', { name: 'Save' });
+    expect(saveButton).not.toBeDisabled();
+
+    saveButton.focus();
+    expect(saveButton).toHaveFocus();
+  });
+});

@@ -162,7 +162,8 @@ export type RemediationCycleSource =
   | 'apply_single'
   | 'reaudit_pdf_upload'
   | 'reaudit_current_file'
-  | 'analyze_job';
+  | 'analyze_job'
+  | 'figure_alt_edit';
 
 export interface RemediationCycleLockDetails {
   lockedAt?: string | null;
@@ -196,6 +197,8 @@ export function remediationCycleSourceMessage(source: RemediationCycleSource | n
       return 'Re-auditing is still in progress.';
     case 'analyze_job':
       return 'AI analysis is running — other actions are paused until it finishes.';
+    case 'figure_alt_edit':
+      return 'Someone is editing a figure\'s alt text — other actions are paused until it finishes.';
     default:
       return 'A remediation cycle is already in progress.';
   }
