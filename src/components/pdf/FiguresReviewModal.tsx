@@ -154,6 +154,7 @@ function FigureEditRow({
   const [longDescription, setLongDescription] = useState(figure.longDescription ?? '');
   const [showLongDescription, setShowLongDescription] = useState(figure.hasLongDescription);
   const [saving, setSaving] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
 
   const altTrimmed = alt.trim();
   const longDescriptionTrimmed = longDescription.trim();
@@ -173,8 +174,12 @@ function FigureEditRow({
     setSaving(true);
     try {
       await onSave({ alt: altTrimmed, longDescription: longDescriptionTrimmed || undefined });
-    } catch {
-      // onSave already toasts the error -- nothing further to do here.
+      setAnnouncement(`Alt text saved for the figure on page ${figure.pageNumber}.`);
+    } catch (err) {
+      // onSave already toasts the error -- this is the same message, read
+      // aloud for anyone relying on a screen reader instead of (or as well
+      // as) the toast.
+      setAnnouncement(getErrorMessage(err));
     } finally {
       setSaving(false);
     }
@@ -219,7 +224,11 @@ function FigureEditRow({
 
         {showLongDescription && (
           <div>
+            <label className="block text-xs font-medium text-gray-600 mb-0.5" htmlFor={`long-description-${figure.ref}`}>
+              Long description
+            </label>
             <textarea
+              id={`long-description-${figure.ref}`}
               value={longDescription}
               onChange={(e) => setLongDescription(e.target.value)}
               rows={3}
@@ -234,6 +243,8 @@ function FigureEditRow({
         {validationError && isDirty && (
           <p className="text-xs text-red-600">{validationError}</p>
         )}
+
+        <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
 
         <div className="flex items-center justify-between">
           <p className="text-xs text-gray-400">

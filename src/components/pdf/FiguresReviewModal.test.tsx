@@ -190,4 +190,82 @@ describe('FiguresReviewModal', () => {
     // The failed save doesn't clear the operator's edit.
     expect(screen.getByLabelText('Alt text')).toHaveValue('image');
   });
+
+  it('gives the long-description field a real associated label, not just a placeholder', async () => {
+    const user = userEvent.setup();
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+    await user.click(screen.getByRole('button', { name: 'Add a long description' }));
+
+    expect(screen.getByLabelText('Long description')).toBeInTheDocument();
+  });
+
+  it('announces a successful save through an aria-live region', async () => {
+    const user = userEvent.setup();
+    mockMutateAsync.mockResolvedValue({ ref: '1-0', pageNumber: 4, alt: 'A newly described chart', before: null, editedAt: '2026-12-10T00:00:00.000Z' });
+    const figures = [createFigure({ ref: '1-0', pageNumber: 4, alt: 'A sample chart showing quarterly results' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.clear(textarea);
+    await user.type(textarea, 'A newly described chart');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('Alt text saved for the figure on page 4.');
+    });
+  });
+
+  it('announces a failed save through the same aria-live region', async () => {
+    const user = userEvent.setup();
+    mockMutateAsync.mockRejectedValue(new Error('alt text is too generic to save'));
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.clear(textarea);
+    await user.type(textarea, 'image');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent('alt text is too generic to save');
+    });
+  });
+
+  it('closes on Escape, same as every other modal in this app', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    mockUseFigures.mockReturnValue({ data: [], isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} onClose={onClose} />, { wrapper: createWrapper() });
+    await user.keyboard('{Escape}');
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the Save button in the normal tab order once there is something to save', async () => {
+    const user = userEvent.setup();
+    const figures = [createFigure({ ref: '1-0' })];
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await user.click(screen.getByText('All (1)'));
+
+    const textarea = screen.getByLabelText('Alt text');
+    await user.type(textarea, ' edited');
+    const saveButton = screen.getByRole('button', { name: 'Save' });
+    expect(saveButton).not.toBeDisabled();
+
+    saveButton.focus();
+    expect(saveButton).toHaveFocus();
+  });
 });
