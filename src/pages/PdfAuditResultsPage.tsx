@@ -23,7 +23,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { FileText, Loader2, Download, Share2, RotateCw, Filter, X, ChevronDown, ListChecks, Maximize2, Minimize2, Zap, Sparkles, FileWarning, Tags, ClipboardList, ShieldCheck, BookOpen } from 'lucide-react';
+import { FileText, Loader2, Download, Share2, RotateCw, Filter, X, ChevronDown, ListChecks, Maximize2, Minimize2, Zap, Sparkles, FileWarning, Tags, ClipboardList, ShieldCheck, BookOpen, ImageIcon } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Alert } from '@/components/ui/Alert';
@@ -51,6 +51,7 @@ import { ApplyAllSuggestionsPanel } from '@/components/remediation/ApplyAllSugge
 import { ApplyFailureReportModal } from '@/components/remediation/ApplyFailureReportModal';
 import { HandoffNoteModal } from '@/components/remediation/HandoffNoteModal';
 import { QcNotesModal } from '@/components/pdf/QcNotesModal';
+import { FiguresReviewModal } from '@/components/pdf/FiguresReviewModal';
 import { FeedbackModal } from '@/components/feedback';
 import { useRemediationTimer } from '@/hooks/useRemediationTimer';
 import { triggerAiAnalysis, type AiRemediationOverrides } from '@/services/api/pdfAiAnalysis.service';
@@ -578,6 +579,7 @@ export const PdfAuditResultsPage: React.FC = () => {
   const [showApplyFailureReport, setShowApplyFailureReport] = useState(false);
   const [showHandoffNoteModal, setShowHandoffNoteModal] = useState(false);
   const [showQcNotes, setShowQcNotes] = useState(false);
+  const [showFiguresReview, setShowFiguresReview] = useState(false);
   const [flaggedStructureTagElement, setFlaggedStructureTagElement] = useState<StructureTagElement | null>(null);
   // Lifted from ApplyAllSuggestionsPanel's own mutation (via onPendingChange)
   // — the panel owns the mutation, but the live-progress SSE connection
@@ -2173,6 +2175,14 @@ export const PdfAuditResultsPage: React.FC = () => {
                 >
                   {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                 </button>
+                <button
+                  type="button"
+                  title="Figure Alt-Text Review — see and correct alt text Auto Mode already applied"
+                  onClick={() => setShowFiguresReview(true)}
+                  className="p-1.5 rounded transition-colors text-gray-500 hover:text-gray-800 hover:bg-gray-100"
+                >
+                  <ImageIcon className="h-4 w-4" />
+                </button>
                 {jobSettingsQuery.data?.fullQC.effective && (
                   <button
                     type="button"
@@ -2556,6 +2566,15 @@ export const PdfAuditResultsPage: React.FC = () => {
         isOpen={showQcNotes}
         onClose={() => setShowQcNotes(false)}
         jobId={jobId!}
+      />
+
+      <FiguresReviewModal
+        isOpen={showFiguresReview}
+        onClose={() => setShowFiguresReview(false)}
+        jobId={jobId!}
+        pdfUrl={pdfUrl}
+        disabled={remediationCycleActive}
+        disabledMessage={remediationCycleActive ? remediationCycleSourceMessage(remediationCycleActiveSource) : undefined}
       />
 
       <FeedbackModal
