@@ -117,12 +117,129 @@ export function epubBlockedReasons(err: unknown): EpubBlocker[] | null {
   return null;
 }
 
+// ─── Publication settings and builds (Phase 2, ninja-backend PRs E-G, #1044) ──
+
+export interface EpubConfirmation { byId: string; at: string }
+
+/** GET /pdf/:jobId/epub-metadata */
+export interface EpubMetadataState {
+  creators: { value: string[]; source: 'job' | 'pdf-xmp' | 'none'; prefill: string[] };
+  publisher: { value: string | null; source: 'job' | 'tenant' | 'none'; tenantDefault: string | null };
+  /** Creators and publisher, confirmed together. */
+  publicationConfirmed: EpubConfirmation | null;
+  /** schema.org accessibilityHazard values; value null = not stated yet. */
+  hazards: { value: string[] | null; confirmed: EpubConfirmation | null; allowed: string[] };
+  /** override null = the generated text is used; generated null = no build has recorded it. */
+  summary: { override: string | null; generated: string | null };
+  cover: {
+    source: 'upload' | 'pdf-page';
+    fileId: string | null;
+    confirmed: EpubConfirmation | null;
+    latestBuild: { source: 'upload' | 'pdf-page'; fileId: string; sha256: string; mediaType: string; width: number; height: number } | null;
+    rebuildRequired: boolean;
+    previewUrl: string | null;
+  };
+  /** The effective print ISBN and where it comes from ('job': set here; 'product': the linked Product's). */
+  printIsbn: { isbn: string | null; source: 'job' | 'product' | null };
+  viewerCanConfirm: boolean;
+  releaseBlockers: EpubBlocker[];
+}
+
+/** PUT /pdf/:jobId/epub-metadata body; omitted fields are untouched. */
+export interface EpubMetadataUpdate {
+  creators?: string[] | null;
+  publisher?: string | null;
+  hazards?: string[] | null;
+  summary?: string | null;
+  confirmPublication?: true;
+  confirmHazards?: true;
+  confirmCover?: true;
+}
+
+export interface EpubBuildIssue {
+  code: string;
+  severity: 'error' | 'warning' | 'info';
+  message: string;
+  count: number;
+  samples: string[];
+}
+
+export interface EpubBuildSummary {
+  id: string;
+  version: number;
+  certificationId: string;
+  trigger: string;
+  status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | string;
+  stage: string | null;
+  errorCode: string | null;
+  epubSha256: string | null;
+  /** The EPUB job (its audit) and file; null when the build didn't get that far. */
+  epubJobId: string | null;
+  epubFileId: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface EpubBuildFeatures {
+  divisions: number;
+  sectionsWithRole: number;
+  figures: number;
+  tables: number;
+  pageList: { markers: number };
+  index: { locators: number; linked: number };
+  notes: { references: number; linked: number; footnotes: number; endnotes: number };
+}
+
+/** What the EPUB claims in its package document. */
+export interface EpubClaims { accessModes: string[]; accessModeSufficient: string[]; features: string[] }
+
+/** GET /pdf/:jobId/epub-build */
+export interface EpubBuildState {
+  latest: (EpubBuildSummary & {
+    requestedById: string | null;
+    errorMessage: string | null;
+    issues: EpubBuildIssue[];
+    stats: Record<string, unknown> | null;
+    features: EpubBuildFeatures | null;
+    /** null: a build made before the claims were recorded. */
+    claims: EpubClaims | null;
+    startedAt: string | null;
+  }) | null;
+  history: EpubBuildSummary[];
+}
+
+export async function getEpubMetadata(jobId: string): Promise<EpubMetadataState> {
+  const response = await api.get(`${base(jobId)}/epub-metadata`);
+  return response.data.data;
+}
+
+export async function updateEpubMetadata(jobId: string, body: EpubMetadataUpdate): Promise<EpubMetadataState> {
+  const response = await api.put(`${base(jobId)}/epub-metadata`, body);
+  return response.data.data;
+}
+
+export async function getEpubBuild(jobId: string): Promise<EpubBuildState> {
+  const response = await api.get(`${base(jobId)}/epub-build`);
+  return response.data.data;
+}
+
+/** The API's error code and message, when the response carries one (e.g. 422 HAZARDS_UNKNOWN). */
+export function apiErrorOf(err: unknown): { status: number; code: string; message: string } | null {
+  if (!isAxiosError(err) || !err.response) return null;
+  const body = err.response.data as { error?: { code?: string; message?: string } } | undefined;
+  if (!body?.error?.code) return null;
+  return { status: err.response.status, code: body.error.code, message: body.error.message ?? '' };
+}
+
 export const epubFromPdfService = {
   getEpubGeneration,
   generateEpub,
   getEpubRelease,
   releaseEpub,
   withdrawEpubRelease,
+  getEpubMetadata,
+  updateEpubMetadata,
+  getEpubBuild,
 };
 
 /** A short-lived download URL for the released EPUB file. */

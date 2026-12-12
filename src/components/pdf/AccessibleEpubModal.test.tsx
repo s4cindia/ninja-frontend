@@ -4,8 +4,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { AccessibleEpubModal } from './AccessibleEpubModal';
+import { metadataState, NO_BUILDS } from './epub/testFixtures';
 import {
   epubFromPdfService,
   getReleasedEpubDownloadUrl,
@@ -24,6 +26,9 @@ vi.mock('@/services/epub-from-pdf.service', async () => {
       getEpubRelease: vi.fn(),
       releaseEpub: vi.fn(),
       withdrawEpubRelease: vi.fn(),
+      getEpubMetadata: vi.fn(),
+      updateEpubMetadata: vi.fn(),
+      getEpubBuild: vi.fn(),
     },
   };
 });
@@ -51,6 +56,9 @@ const RELEASED = {
 function load(g: EpubGenerationState, r: EpubReleaseState) {
   svc.getEpubGeneration.mockResolvedValue(g);
   svc.getEpubRelease.mockResolvedValue(r);
+  // Phase 2 parts (tested in epub/*.test.tsx).
+  svc.getEpubMetadata.mockResolvedValue(metadataState());
+  svc.getEpubBuild.mockResolvedValue(NO_BUILDS);
 }
 
 function axios422(code: string, details: object) {
@@ -60,7 +68,7 @@ function axios422(code: string, details: object) {
   });
 }
 
-const renderModal = () => render(<AccessibleEpubModal isOpen onClose={vi.fn()} jobId="job-1" />);
+const renderModal = () => render(<MemoryRouter><AccessibleEpubModal isOpen onClose={vi.fn()} jobId="job-1" /></MemoryRouter>);
 
 describe('AccessibleEpubModal', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -122,7 +130,8 @@ describe('AccessibleEpubModal', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('You certified this PDF; someone else must release its EPUB.');
-    expect(alert).toHaveTextContent('Set the EPUB ISBN before release.');
+    // In plain words, with where to fix it (PR H).
+    expect(alert).toHaveTextContent("The EPUB edition's ISBN must be set (job Settings).");
   });
 
   it('shows a release, withdraws it with a reason, and lists the history', async () => {
@@ -193,5 +202,30 @@ describe('AccessibleEpubModal', () => {
     renderModal();
     expect(await screen.findByText(/Released on/)).toBeInTheDocument();
     expect(screen.queryByTestId('released-file')).not.toBeInTheDocument();
+  });
+
+  it('shows the Phase 2 sections, announces a confirmation and re-reads the release blockers', async () => {
+    load(generation(), release({ blockers: [{ code: 'PUBLICATION_NOT_CONFIRMED', message: 'raw' }] }));
+    svc.getEpubMetadata.mockResolvedValue(metadataState({ viewerCanConfirm: true }));
+    svc.updateEpubMetadata.mockResolvedValue(metadataState({ viewerCanConfirm: true, publicationConfirmed: { byId: 'leader-1', at: '2026-12-10T10:00:00Z' } }));
+    renderModal();
+
+    for (const name of ['Build status', 'Publication', 'Hazards', 'Accessibility summary', 'Cover', 'Accessibility features']) {
+      expect(await screen.findByRole('heading', { name })).toBeInTheDocument();
+    }
+    expect(screen.getByText('The creators and publisher must be confirmed (Publication, above).')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm creators and publisher' }));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Creators and publisher confirmed.'));
+    await waitFor(() => expect(svc.getEpubRelease).toHaveBeenCalledTimes(2));
+  });
+
+  it('still shows generation and release when the publication settings fail to load', async () => {
+    load(generation(), release());
+    svc.getEpubMetadata.mockRejectedValue(new Error('Network down'));
+    renderModal();
+    expect(await screen.findByText('Network down')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Build status' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Publication' })).not.toBeInTheDocument();
   });
 });

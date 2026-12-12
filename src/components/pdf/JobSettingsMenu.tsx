@@ -17,15 +17,21 @@
  * not just a fallback for a missing boolean.
  *
  * EPUB-from-certified-PDF: "Also produce accessible EPUB" (same three-state
- * control) and the EPUB ISBN, saved through PATCH /settings/epub.
+ * control) and the EPUB ISBN, saved through PATCH /settings/epub. Phase 2
+ * adds the print ISBN (the source of the EPUB's page numbers): its current
+ * value and where it comes from are read from GET /epub-metadata (GET
+ * /settings doesn't carry it), and checksum or server errors show inline.
  */
 
 import { useState } from 'react';
 import toast from 'react-hot-toast';
+import { useQueryClient } from '@tanstack/react-query';
 import { FileText, Loader2, Settings } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { useJobSettings, useUpdateJobEpubSettings, useUpdateJobSettings } from '@/hooks/useAutoMode';
 import { getErrorMessage } from '@/services/api';
+import { apiErrorOf, type EpubMetadataState } from '@/services/epub-from-pdf.service';
+import { EPUB_METADATA_KEY, useEpubMetadata } from '@/hooks/useEpubMetadata';
 import { normalizeIsbn13 } from '@/utils/isbn';
 import type { JobSettingOverride, UpdateJobEpubSettingsBody } from '@/types/pdfAutoMode.types';
 
@@ -141,13 +147,101 @@ function EpubIsbnRow({
   );
 }
 
+/**
+ * Print ISBN editor (Phase 2). The draft starts from the job's own value;
+ * when the job has none, the linked Product's ISBN (if any) is what the EPUB
+ * uses, and is shown as such. Checksum and server errors show inline.
+ */
+function PrintIsbnRow({
+  printIsbn,
+  epubIsbn,
+  disabled,
+  onSave,
+}: {
+  printIsbn: EpubMetadataState['printIsbn'];
+  epubIsbn: string | null;
+  disabled: boolean;
+  onSave: (value: string | null) => Promise<void>;
+}) {
+  const saved = printIsbn.source === 'job' ? printIsbn.isbn : null;
+  const [draft, setDraft] = useState(saved ?? '');
+  const [serverError, setServerError] = useState<string | null>(null);
+  const trimmed = draft.trim();
+  const normalized = trimmed ? normalizeIsbn13(trimmed) : null;
+  const invalid = trimmed !== '' && normalized === null;
+  const sameAsEpub = normalized !== null && normalized === epubIsbn;
+  const unchanged = (normalized ?? (trimmed === '' ? null : trimmed)) === saved;
+  const error = invalid
+    ? 'Not a valid ISBN-13 (978/979 prefix, correct check digit).'
+    : sameAsEpub ? "The print ISBN can't be the EPUB edition's own ISBN." : serverError;
+
+  const source = printIsbn.source === 'job'
+    ? 'Set on this job. The EPUB\u2019s page numbers come from this edition.'
+    : printIsbn.source === 'product'
+      ? `Not set on this job: the linked product\u2019s ISBN ${printIsbn.isbn} is used. Enter one to override it.`
+      : 'Not set. The EPUB\u2019s page list then names the PDF\u2019s document ID instead.';
+
+  return (
+    <div className="px-3 py-2">
+      <label htmlFor="job-settings-print-isbn" className="block text-xs font-medium text-gray-600 mb-1">
+        Print ISBN
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="job-settings-print-isbn"
+          type="text"
+          inputMode="numeric"
+          value={draft}
+          disabled={disabled}
+          onChange={(e) => { setDraft(e.target.value); setServerError(null); }}
+          placeholder="978…"
+          aria-invalid={!!error}
+          aria-describedby="job-settings-print-isbn-help"
+          className="min-w-0 flex-1 px-2 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50"
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          aria-label="Save print ISBN"
+          disabled={disabled || invalid || sameAsEpub || unchanged}
+          onClick={async () => {
+            setServerError(null);
+            try {
+              await onSave(normalized);
+            } catch (err) {
+              setServerError(apiErrorOf(err)?.message || getErrorMessage(err) || 'Failed to save the print ISBN');
+            }
+          }}
+        >
+          Save
+        </Button>
+      </div>
+      <p
+        id="job-settings-print-isbn-help"
+        role={error ? 'alert' : undefined}
+        className={`mt-1 text-xs ${error ? 'text-red-600' : 'text-gray-500'}`}
+      >
+        {error ?? source}
+      </p>
+    </div>
+  );
+}
+
 export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle }: JobSettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const jobSettingsQuery = useJobSettings(jobId, { enabled: open });
   const updateJobSettings = useUpdateJobSettings(jobId);
   const updateEpubSettings = useUpdateJobEpubSettings(jobId);
+  const queryClient = useQueryClient();
 
   const settings = jobSettingsQuery.data;
+  const epubMetadataQuery = useEpubMetadata(jobId, { enabled: open && !!settings?.produceAccessibleEpub });
+
+  const savePrintIsbn = async (value: string | null) => {
+    await updateEpubSettings.mutateAsync({ printIsbn: value });
+    toast.success(value ? 'Print ISBN saved' : 'Print ISBN cleared');
+    if (jobId) await queryClient.invalidateQueries({ queryKey: EPUB_METADATA_KEY(jobId) });
+  };
   const updating = updateJobSettings.isPending || updateEpubSettings.isPending;
 
   const handleOverrideChange = (field: 'fullAutoMode' | 'autoEscalateOnStall', value: boolean | null) => {
@@ -230,6 +324,18 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
                     disabled={updating}
                     onSave={(value) => handleEpubChange({ epubIsbn: value }, value ? 'EPUB ISBN saved' : 'EPUB ISBN cleared')}
                   />
+                  {epubMetadataQuery.data && (
+                    <PrintIsbnRow
+                      key={`${epubMetadataQuery.data.printIsbn.source}-${epubMetadataQuery.data.printIsbn.isbn}`}
+                      printIsbn={epubMetadataQuery.data.printIsbn}
+                      epubIsbn={settings.epubIsbn ?? null}
+                      disabled={updating}
+                      onSave={savePrintIsbn}
+                    />
+                  )}
+                  {epubMetadataQuery.isError && (
+                    <p className="px-3 py-2 text-xs text-red-600">Failed to load the print ISBN.</p>
+                  )}
                 </>
               )}
             </>

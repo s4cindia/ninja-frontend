@@ -1,10 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
 
-vi.mock('../api', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../api', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
 
 import { api } from '../api';
 import {
+  apiErrorOf,
+  getEpubBuild,
+  getEpubMetadata,
+  updateEpubMetadata,
   epubBlockedReasons,
   generateEpub,
   getEpubGeneration,
@@ -15,6 +19,7 @@ import {
 
 const mockGet = vi.mocked(api.get);
 const mockPost = vi.mocked(api.post);
+const mockPut = vi.mocked(api.put);
 
 function axiosError(status: number, data: unknown) {
   return new AxiosError('fail', String(status), undefined, undefined, {
@@ -50,5 +55,23 @@ describe('epub-from-pdf.service', () => {
     expect(epubBlockedReasons(axiosError(422, { error: { code: 'VALIDATION_ERROR' } }))).toBeNull();
     expect(epubBlockedReasons(axiosError(501, { error: { code: 'EPUB_CONVERTER_NOT_AVAILABLE' } }))).toBeNull();
     expect(epubBlockedReasons(new Error('x'))).toBeNull();
+  });
+
+  it('uses the epub-metadata and epub-build endpoints (Phase 2)', async () => {
+    mockGet.mockResolvedValue({ data: { data: { ok: true } } });
+    mockPut.mockResolvedValue({ data: { data: { saved: true } } });
+    await expect(getEpubMetadata('job/1')).resolves.toEqual({ ok: true });
+    expect(mockGet).toHaveBeenLastCalledWith('/pdf/job%2F1/epub-metadata');
+    await expect(getEpubBuild('job-1')).resolves.toEqual({ ok: true });
+    expect(mockGet).toHaveBeenLastCalledWith('/pdf/job-1/epub-build');
+    await expect(updateEpubMetadata('job-1', { confirmHazards: true })).resolves.toEqual({ saved: true });
+    expect(mockPut).toHaveBeenCalledWith('/pdf/job-1/epub-metadata', { confirmHazards: true });
+  });
+
+  it("reads the API's error code and message", () => {
+    expect(apiErrorOf(axiosError(422, { success: false, error: { code: 'HAZARDS_UNKNOWN', message: 'State the hazards.' } })))
+      .toEqual({ status: 422, code: 'HAZARDS_UNKNOWN', message: 'State the hazards.' });
+    expect(apiErrorOf(axiosError(500, 'oops'))).toBeNull();
+    expect(apiErrorOf(new Error('x'))).toBeNull();
   });
 });
