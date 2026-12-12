@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
+import { AxiosError, AxiosHeaders } from 'axios';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -19,9 +20,11 @@ vi.mock('./FigureCropPreview', () => ({
 }));
 
 const mockMutateAsync = vi.fn();
+const mockShortAltMutateAsync = vi.fn();
 vi.mock('@/hooks/useFigureAltReview', () => ({
   useFigures: vi.fn(),
   useUpdateFigureAlt: vi.fn(() => ({ mutateAsync: mockMutateAsync, isPending: false })),
+  useUpdateFigureShortAlt: vi.fn(() => ({ mutateAsync: mockShortAltMutateAsync, isPending: false })),
 }));
 import { useFigures, useUpdateFigureAlt } from '@/hooks/useFigureAltReview';
 const mockUseFigures = vi.mocked(useFigures);
@@ -33,8 +36,12 @@ function createFigure(overrides: Partial<FigureAltReviewItem> = {}): FigureAltRe
     pageNumber: 1,
     bbox: { x: 0, y: 0, width: 100, height: 80, pageWidth: 612, pageHeight: 792 },
     alt: 'A sample chart showing quarterly results',
+    shortAlt: null,
+    pdfAlt: overrides.alt !== undefined ? overrides.alt : 'A sample chart showing quarterly results',
     longDescription: null,
+    longDescriptionSource: null,
     hasLongDescription: false,
+    altIsLongDescription: false,
     caption: 'Figure 1',
     flags: { missing: false, generic: false, short: false, onManualReviewList: false },
     lastEditedBy: null,
@@ -114,7 +121,7 @@ describe('FiguresReviewModal', () => {
     render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
     await user.click(screen.getByText('All (1)'));
 
-    const textarea = screen.getByLabelText('Alt text');
+    const textarea = screen.getByLabelText('Short alt text');
     await user.clear(textarea);
     await user.type(textarea, 'A newly described chart');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -136,7 +143,7 @@ describe('FiguresReviewModal', () => {
     render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
     await user.click(screen.getByText('All (1)'));
 
-    const textarea = screen.getByLabelText('Alt text');
+    const textarea = screen.getByLabelText('Short alt text');
     await user.clear(textarea);
 
     expect(screen.getByText('Alt text is required.')).toBeInTheDocument();
@@ -153,7 +160,7 @@ describe('FiguresReviewModal', () => {
     await user.click(screen.getByText('All (1)'));
 
     expect(screen.getByText('Applying fixes is still in progress.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Alt text')).toBeDisabled();
+    expect(screen.getByLabelText('Short alt text')).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
@@ -179,7 +186,7 @@ describe('FiguresReviewModal', () => {
     render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
     await user.click(screen.getByText('All (1)'));
 
-    const textarea = screen.getByLabelText('Alt text');
+    const textarea = screen.getByLabelText('Short alt text');
     await user.clear(textarea);
     await user.type(textarea, 'image');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -188,7 +195,7 @@ describe('FiguresReviewModal', () => {
       expect(toast.error).toHaveBeenCalledWith('alt text is too generic to save');
     });
     // The failed save doesn't clear the operator's edit.
-    expect(screen.getByLabelText('Alt text')).toHaveValue('image');
+    expect(screen.getByLabelText('Short alt text')).toHaveValue('image');
   });
 
   it('gives the long-description field a real associated label, not just a placeholder', async () => {
@@ -212,7 +219,7 @@ describe('FiguresReviewModal', () => {
     render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
     await user.click(screen.getByText('All (1)'));
 
-    const textarea = screen.getByLabelText('Alt text');
+    const textarea = screen.getByLabelText('Short alt text');
     await user.clear(textarea);
     await user.type(textarea, 'A newly described chart');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -231,7 +238,7 @@ describe('FiguresReviewModal', () => {
     render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
     await user.click(screen.getByText('All (1)'));
 
-    const textarea = screen.getByLabelText('Alt text');
+    const textarea = screen.getByLabelText('Short alt text');
     await user.clear(textarea);
     await user.type(textarea, 'image');
     await user.click(screen.getByRole('button', { name: 'Save' }));
@@ -260,12 +267,100 @@ describe('FiguresReviewModal', () => {
     render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
     await user.click(screen.getByText('All (1)'));
 
-    const textarea = screen.getByLabelText('Alt text');
+    const textarea = screen.getByLabelText('Short alt text');
     await user.type(textarea, ' edited');
     const saveButton = screen.getByRole('button', { name: 'Save' });
     expect(saveButton).not.toBeDisabled();
 
     saveButton.focus();
     expect(saveButton).toHaveFocus();
+  });
+
+  // ─── Short alt and long description (EPUB-from-PDF Phase 2, PR J) ──────
+
+  const LONG = 'A synthetic long description: three bars rise from left to right, the last one twice the height of the first.';
+  const SHORT = 'Bar chart of three rising bars';
+  const describedFigure = (overrides: Partial<FigureAltReviewItem> = {}) => createFigure({
+    ref: '7-0', pageNumber: 3, alt: LONG, pdfAlt: LONG, shortAlt: null, longDescription: LONG, longDescriptionSource: 'edit',
+    hasLongDescription: true, altIsLongDescription: true, ...overrides,
+  });
+  const show = (figures: FigureAltReviewItem[]) => {
+    mockUseFigures.mockReturnValue({ data: figures, isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+    render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+  };
+  const showAll = async (figures: FigureAltReviewItem[]) => {
+    show(figures);
+    await userEvent.click(screen.getByRole('button', { name: /^All/ }));
+  };
+
+  it('shows the stored short alt and the long description as separate fields (the reload bug)', async () => {
+    await showAll([describedFigure({ alt: SHORT, shortAlt: SHORT })]);
+    expect(screen.getByLabelText('Short alt text')).toHaveValue(SHORT);
+    expect(screen.getByLabelText('Long description')).toHaveValue(LONG);
+    expect(screen.getByText(/Saved in this panel\. The PDF's alt text \(\/Alt\) is this long description\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save short alt' })).toBeDisabled();
+  });
+
+  it('never prefills the short alt with the long text when no short alt is stored', async () => {
+    await showAll([describedFigure()]);
+    expect(screen.getByLabelText('Short alt text')).toHaveValue('');
+    expect(screen.getByText('No short alt')).toBeInTheDocument();
+    expect(screen.getByLabelText('Short alt text')).toHaveAccessibleDescription(/doesn.t change the PDF or its certification/);
+  });
+
+  it('adds a short alt in Ninja only (no PDF write) and announces it', async () => {
+    mockShortAltMutateAsync.mockResolvedValue({});
+    await showAll([describedFigure()]);
+    const button = screen.getByRole('button', { name: 'Add short alt' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription(/stored in Ninja only/);
+
+    await userEvent.type(screen.getByLabelText('Short alt text'), SHORT);
+    await userEvent.click(button);
+
+    await waitFor(() => expect(mockShortAltMutateAsync).toHaveBeenCalledWith({ ref: '7-0', payload: { shortAlt: SHORT } }));
+    expect(mockMutateAsync).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith('Short alt saved');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(
+      'Short alt saved for the figure on page 3. The PDF and its certification are unchanged.',
+    ));
+  });
+
+  it('shows the 409 ALT_NOT_LONG_DESCRIPTION message as sent', async () => {
+    const message = "This figure's alt text in the PDF is not its stored long description (any more), so a short alt can't be added without changing the PDF. Edit the figure's alt text instead.";
+    mockShortAltMutateAsync.mockRejectedValue(new AxiosError('Conflict', '409', undefined, undefined, {
+      status: 409, statusText: '', headers: {}, config: { headers: new AxiosHeaders() },
+      data: { success: false, error: { code: 'ALT_NOT_LONG_DESCRIPTION', message } },
+    }));
+    await showAll([describedFigure()]);
+    await userEvent.type(screen.getByLabelText('Short alt text'), SHORT);
+    await userEvent.click(screen.getByRole('button', { name: 'Add short alt' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('status')).toHaveTextContent(message);
+  });
+
+  it('uses the normal (PDF-writing) save once the long description is edited too', async () => {
+    mockMutateAsync.mockResolvedValue({});
+    await showAll([describedFigure()]);
+    await userEvent.type(screen.getByLabelText('Short alt text'), SHORT);
+    await userEvent.type(screen.getByLabelText('Long description'), ' More.');
+    expect(screen.queryByRole('button', { name: 'Add short alt' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledWith({ ref: '7-0', payload: { alt: SHORT, longDescription: `${LONG} More.` } }));
+    expect(mockShortAltMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('refuses a short alt identical to the long description', async () => {
+    await showAll([describedFigure({ longDescription: 'Two bars side by side', pdfAlt: 'Two bars side by side', alt: 'Two bars side by side' })]);
+    await userEvent.type(screen.getByLabelText('Short alt text'), 'Two bars side by side');
+    expect(screen.getByText('The short alt must be shorter than the long description, not the same text.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add short alt' })).toBeDisabled();
+  });
+
+  it("labels an AI long description that isn't in /Alt yet, and saves it through the PDF", async () => {
+    await showAll([createFigure({ longDescription: LONG, longDescriptionSource: 'ai', hasLongDescription: true })]);
+    expect(screen.getByLabelText('Short alt text')).toHaveValue('A sample chart showing quarterly results');
+    expect(screen.getByText(/Drafted by AI\. The PDF's alt text \(\/Alt\) is not this long description/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /short alt/ })).not.toBeInTheDocument();
   });
 });

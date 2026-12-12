@@ -11,6 +11,8 @@ import type {
   FigureAltReviewItem,
   UpdateFigureAltRequest,
   UpdateFigureAltResponse,
+  UpdateFigureShortAltRequest,
+  UpdateFigureShortAltResponse,
 } from '@/types/figureAltReview.types';
 
 /** GET /pdf/:jobId/figures -- every Figure in the job's current output. */
@@ -32,7 +34,26 @@ export async function updateFigureAlt(
   return response.data.data;
 }
 
+/**
+ * PUT /pdf/:jobId/figures/:ref/short-alt -- stores a short alt for a figure
+ * whose /Alt is its long description, in Ninja only: the PDF is not written,
+ * so its certification stands. 409 ALT_NOT_LONG_DESCRIPTION once /Alt no
+ * longer matches.
+ */
+export async function updateFigureShortAlt(
+  jobId: string,
+  ref: string,
+  payload: UpdateFigureShortAltRequest
+): Promise<UpdateFigureShortAltResponse> {
+  const response = await api.put(
+    `/pdf/${encodeURIComponent(jobId)}/figures/${encodeURIComponent(ref)}/short-alt`,
+    payload
+  );
+  return response.data.data;
+}
+
 export const figureAltReviewService = {
   getFigures,
   updateFigureAlt,
+  updateFigureShortAlt,
 };
