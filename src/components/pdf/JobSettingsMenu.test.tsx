@@ -4,10 +4,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { JobSettingsMenu } from './JobSettingsMenu';
 import { pdfAutoModeService } from '@/services/pdfAutoMode.service';
+import { epubFromPdfService } from '@/services/epub-from-pdf.service';
+import { metadataState } from './epub/testFixtures';
+import { SYNTHETIC_ISBN_A, SYNTHETIC_ISBN_B, withWrongCheckDigit } from '@/test/synthetic-isbn';
+import { AxiosError, AxiosHeaders } from 'axios';
 
 vi.mock('@/services/pdfAutoMode.service', () => ({
   pdfAutoModeService: { getJobSettings: vi.fn(), updateJobSettings: vi.fn(), updateJobEpubSettings: vi.fn() },
 }));
+
+// The print ISBN is read from GET /epub-metadata (Phase 2).
+vi.mock('@/services/epub-from-pdf.service', async () => {
+  const actual = await vi.importActual<typeof import('@/services/epub-from-pdf.service')>('@/services/epub-from-pdf.service');
+  return { ...actual, epubFromPdfService: { getEpubMetadata: vi.fn() } };
+});
 
 vi.mock('react-hot-toast', () => ({
   default: { error: vi.fn(), success: vi.fn() },
@@ -44,6 +54,7 @@ function settings(overrides: {
 describe('JobSettingsMenu', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(epubFromPdfService.getEpubMetadata).mockResolvedValue(metadataState());
   });
 
   it('does not fetch job settings before the popover is opened', () => {
@@ -216,6 +227,72 @@ describe('JobSettingsMenu', () => {
       const select = await openWith(epub());
       fireEvent.change(select, { target: { value: 'off' } });
       await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    });
+  });
+
+  describe('Print ISBN (Phase 2)', () => {
+    const epubSettings = (epubIsbn: string | null = null) => ({
+      ...settings(),
+      produceAccessibleEpub: { override: true, tenantDefault: false, effective: true },
+      epubIsbn,
+    });
+
+    async function openWith(printIsbn: { isbn: string | null; source: 'job' | 'product' | null }, epubIsbn: string | null = null) {
+      vi.mocked(epubFromPdfService.getEpubMetadata).mockResolvedValue(metadataState({ printIsbn }));
+      mockService.getJobSettings.mockResolvedValue(epubSettings(epubIsbn));
+      renderMenu();
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      return screen.findByLabelText('Print ISBN');
+    }
+
+    it("shows the job's own print ISBN, and says where it comes from", async () => {
+      const input = await openWith({ isbn: SYNTHETIC_ISBN_B, source: 'job' });
+      expect(input).toHaveValue(SYNTHETIC_ISBN_B);
+      expect(screen.getByText(/Set on this job/)).toBeInTheDocument();
+      expect(epubFromPdfService.getEpubMetadata).toHaveBeenCalledWith('job-1');
+    });
+
+    it("shows the linked product's ISBN as the one in use when the job has none", async () => {
+      const input = await openWith({ isbn: SYNTHETIC_ISBN_B, source: 'product' });
+      expect(input).toHaveValue('');
+      expect(screen.getByText(new RegExp(`linked product.s ISBN ${SYNTHETIC_ISBN_B} is used`))).toBeInTheDocument();
+    });
+
+    it('flags a wrong check digit inline and does not send it', async () => {
+      const input = await openWith({ isbn: null, source: null });
+      fireEvent.change(input, { target: { value: withWrongCheckDigit(SYNTHETIC_ISBN_B) } });
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByRole('alert')).toHaveTextContent('Not a valid ISBN-13');
+      expect(screen.getByRole('button', { name: 'Save print ISBN' })).toBeDisabled();
+      expect(mockService.updateJobEpubSettings).not.toHaveBeenCalled();
+    });
+
+    it("refuses the EPUB edition's own ISBN inline", async () => {
+      const input = await openWith({ isbn: null, source: null }, SYNTHETIC_ISBN_A);
+      fireEvent.change(input, { target: { value: SYNTHETIC_ISBN_A } });
+      expect(screen.getByRole('alert')).toHaveTextContent("can't be the EPUB edition's own ISBN");
+      expect(screen.getByRole('button', { name: 'Save print ISBN' })).toBeDisabled();
+    });
+
+    it('saves through PATCH /settings/epub and re-reads the metadata', async () => {
+      mockService.updateJobEpubSettings.mockResolvedValue({ ...epubSettings(), printIsbn: { override: SYNTHETIC_ISBN_B, effective: { isbn: SYNTHETIC_ISBN_B, source: 'job' } } } as never);
+      const input = await openWith({ isbn: null, source: null });
+      fireEvent.change(input, { target: { value: SYNTHETIC_ISBN_B } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save print ISBN' }));
+      await waitFor(() => expect(mockService.updateJobEpubSettings).toHaveBeenCalledWith('job-1', { printIsbn: SYNTHETIC_ISBN_B }));
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Print ISBN saved'));
+      await waitFor(() => expect(epubFromPdfService.getEpubMetadata).toHaveBeenCalledTimes(2));
+    });
+
+    it("shows the server's refusal inline", async () => {
+      mockService.updateJobEpubSettings.mockRejectedValue(new AxiosError('Bad Request', '400', undefined, undefined, {
+        status: 400, statusText: '', headers: {}, config: { headers: new AxiosHeaders() },
+        data: { success: false, error: { code: 'PRINT_ISBN_IS_EPUB_ISBN', message: "The print ISBN can't be the EPUB edition's ISBN" } },
+      }));
+      const input = await openWith({ isbn: null, source: null });
+      fireEvent.change(input, { target: { value: SYNTHETIC_ISBN_B } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save print ISBN' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent("The print ISBN can't be the EPUB edition's ISBN");
     });
   });
 });

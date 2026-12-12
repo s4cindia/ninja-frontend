@@ -11,6 +11,13 @@
  *     and lists every release and withdrawal.
  * The backend decides who may release (the owner's Team Leader or an admin,
  * never the PDF's certifier); this card shows its answer and its reasons.
+ *
+ * Phase 2 (PR H) adds, between the two: the build (status, issues in plain
+ * words, counts, earlier versions), the publication settings (creators and
+ * publisher, hazards, summary, each confirmed by the Team Leader or an
+ * admin), the cover as it stands, and the features the EPUB claims. Blockers
+ * are shown in plain words; saves and confirmations are announced in a
+ * status region.
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -23,10 +30,15 @@ import {
   epubFromPdfService,
   getReleasedEpubDownloadUrl,
   type EpubBlocker,
+  type EpubBuildState,
   type EpubGenerationState,
+  type EpubMetadataState,
   type EpubReleaseChecklist,
   type EpubReleaseState,
 } from '@/services/epub-from-pdf.service';
+import { blockerInPlainWords } from './epub/epubPlainWords';
+import { CoverSection, HazardsSection, PublicationSection, SummarySection } from './epub/EpubMetadataSections';
+import { BuildStatusSection, FeaturesSection } from './epub/EpubBuildSections';
 
 const MIN_REASON = 5;
 
@@ -52,7 +64,7 @@ function ReasonList({ title, reasons }: { title: string; reasons: EpubBlocker[] 
     <div className="mb-3">
       <p className="text-xs font-semibold text-gray-600 mb-1">{title}</p>
       <ul className="list-disc pl-5 text-sm text-gray-700 space-y-0.5">
-        {reasons.map((r, i) => <li key={`${r.code}-${i}`}>{r.message}</li>)}
+        {reasons.map((r, i) => <li key={`${r.code}-${i}`}>{blockerInPlainWords(r)}</li>)}
       </ul>
     </div>
   );
@@ -313,17 +325,39 @@ interface AccessibleEpubModalProps {
 export function AccessibleEpubModal({ isOpen, onClose, jobId }: AccessibleEpubModalProps) {
   const [generation, setGeneration] = useState<EpubGenerationState | null>(null);
   const [release, setRelease] = useState<EpubReleaseState | null>(null);
+  const [metadata, setMetadata] = useState<EpubMetadataState | null>(null);
+  const [build, setBuild] = useState<EpubBuildState | null>(null);
+  const [partError, setPartError] = useState<{ metadata: string | null; build: string | null }>({ metadata: null, build: null });
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [announcement, setAnnouncement] = useState('');
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+  const announce = useCallback((message: string) => setAnnouncement(message), []);
+  // A saved or confirmed setting changes what stands in the way of release.
+  const onMetadataUpdated = useCallback((next: EpubMetadataState) => {
+    setMetadata(next);
+    epubFromPdfService.getEpubRelease(jobId).then(setRelease).catch(() => {});
+  }, [jobId]);
 
   useEffect(() => {
     if (!isOpen) return;
     let cancelled = false;
     setIsLoading(true);
     setLoadError(null);
+    // The Phase 2 parts load on their own: one failing doesn't hide the rest.
+    const failed = (err: unknown, what: string) => getErrorMessage(err) || `Failed to load ${what}.`;
+    Promise.allSettled([epubFromPdfService.getEpubMetadata(jobId), epubFromPdfService.getEpubBuild(jobId)])
+      .then(([m, b]) => {
+        if (cancelled) return;
+        setMetadata(m.status === 'fulfilled' ? m.value : null);
+        setBuild(b.status === 'fulfilled' ? b.value : null);
+        setPartError({
+          metadata: m.status === 'rejected' ? failed(m.reason, 'the publication settings') : null,
+          build: b.status === 'rejected' ? failed(b.reason, 'the build status') : null,
+        });
+      });
     Promise.all([epubFromPdfService.getEpubGeneration(jobId), epubFromPdfService.getEpubRelease(jobId)])
       .then(([g, r]) => {
         if (cancelled) return;
@@ -344,6 +378,27 @@ export function AccessibleEpubModal({ isOpen, onClose, jobId }: AccessibleEpubMo
     body = (
       <>
         <GenerationSection jobId={jobId} state={generation} onChanged={reload} />
+        {build && <BuildStatusSection build={build} />}
+        {partError.build && <p role="alert" className="mb-5 text-sm text-red-600">{partError.build}</p>}
+        {metadata && (
+          <>
+            <PublicationSection
+              key={`pub-${JSON.stringify([metadata.creators.value, metadata.publisher.value, metadata.publicationConfirmed])}`}
+              jobId={jobId} metadata={metadata} onUpdated={onMetadataUpdated} announce={announce}
+            />
+            <HazardsSection
+              key={`haz-${JSON.stringify([metadata.hazards.value, metadata.hazards.confirmed])}`}
+              jobId={jobId} metadata={metadata} onUpdated={onMetadataUpdated} announce={announce}
+            />
+            <SummarySection
+              key={`sum-${JSON.stringify([metadata.summary.override, metadata.summary.generated])}`}
+              jobId={jobId} metadata={metadata} onUpdated={onMetadataUpdated} announce={announce}
+            />
+            <CoverSection metadata={metadata} />
+          </>
+        )}
+        {partError.metadata && <p role="alert" className="mb-5 text-sm text-red-600">{partError.metadata}</p>}
+        {build && <FeaturesSection build={build} />}
         <ReleaseSection jobId={jobId} state={release} onChanged={reload} />
       </>
     );
@@ -357,6 +412,7 @@ export function AccessibleEpubModal({ isOpen, onClose, jobId }: AccessibleEpubMo
           <DialogDescription>Build the EPUB from the certified PDF, then release it for delivery</DialogDescription>
         </DialogHeader>
         <div className="flex-1 overflow-y-auto pr-1">{body}</div>
+        <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
         <div className="flex justify-end pt-3 border-t">
           <Button variant="outline" size="sm" onClick={onClose}>Close</Button>
         </div>

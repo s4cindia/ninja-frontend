@@ -134,12 +134,19 @@ export interface JobSettingsResponse {
 export interface UpdateJobEpubSettingsBody {
   produceAccessibleEpub?: boolean | null;
   epubIsbn?: string | null;
+  /**
+   * The print edition's ISBN-13 (Phase 2): what the EPUB's page numbers come
+   * from. null or "" clears it (back to the linked Product's ISBN, if any).
+   * 400 INVALID_PRINT_ISBN / PRINT_ISBN_IS_EPUB_ISBN.
+   */
+  printIsbn?: string | null;
 }
 
-/** PATCH /pdf/:jobId/settings/epub response: just the two EPUB fields. */
+/** PATCH /pdf/:jobId/settings/epub response: the EPUB fields. */
 export interface JobEpubSettingsResponse {
   produceAccessibleEpub: JobSettingOverride;
   epubIsbn: string | null;
+  printIsbn?: { override: string | null; effective: { isbn: string | null; source: 'job' | 'product' | null } };
 }
 
 /**
