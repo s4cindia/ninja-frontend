@@ -22,11 +22,23 @@ export interface FigureAltReviewItem {
   ref: string;
   pageNumber: number;
   bbox: StructureTagBoundingBox;
-  /** null when the element has no /Alt key at all; '' is a deliberate
-   * decorative marker (PDF/UA-compliant), not "missing". */
+  /** The stored short alt when there is one, else the PDF's /Alt. null
+   * when the element has no /Alt key at all; '' is a deliberate decorative
+   * marker (PDF/UA-compliant), not "missing". */
   alt: string | null;
+  /**
+   * The short alt the operator typed next to a long description (stored in
+   * Ninja only: /Alt holds the long text then). null when none is stored.
+   */
+  shortAlt: string | null;
+  /** What the PDF's /Alt actually holds. */
+  pdfAlt: string | null;
   longDescription: string | null;
+  /** 'edit': from a Figures panel edit; 'ai': the AI's drafted long description. */
+  longDescriptionSource: 'edit' | 'ai' | null;
   hasLongDescription: boolean;
+  /** /Alt is exactly the long description: a short alt can be added in Ninja only. */
+  altIsLongDescription: boolean;
   caption: string | null;
   flags: FigureAltReviewFlags;
   lastEditedBy: string | null;
@@ -41,8 +53,26 @@ export interface UpdateFigureAltRequest {
 export interface UpdateFigureAltResponse {
   ref: string;
   pageNumber: number;
+  /** What was written to /Alt (the long description when one was given). */
   alt: string;
+  shortAlt: string;
+  longDescription: string | null;
   before: string | null;
+  editedAt: string;
+}
+
+/** PUT /pdf/:jobId/figures/:ref/short-alt -- stored in Ninja only. */
+export interface UpdateFigureShortAltRequest {
+  shortAlt: string;
+}
+
+export interface UpdateFigureShortAltResponse {
+  ref: string;
+  pageNumber: number;
+  shortAlt: string;
+  longDescription: string;
+  /** Always false: the PDF (and so its certification) is untouched. */
+  pdfWritten: false;
   editedAt: string;
 }
 

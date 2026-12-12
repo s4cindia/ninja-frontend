@@ -6,6 +6,12 @@
  * reviewer otherwise has no way to see, let alone correct, an already-
  * applied alt text. Opened from PdfAuditResultsPage's "Figures" toolbar
  * button, next to "Review structure tags" / "QC Notes".
+ *
+ * Short alt and long description (EPUB-from-PDF Phase 2, PR J): with a long
+ * description, the PDF's /Alt holds the long text and the short alt lives in
+ * Ninja only, so the two are separate fields here. For a figure whose /Alt
+ * is its long description, changing only the short alt is saved in Ninja
+ * (PUT .../short-alt) without touching the PDF or its certification.
  */
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
@@ -15,7 +21,8 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { cn } from '@/utils/cn';
 import { getErrorMessage } from '@/services/api';
-import { useFigures, useUpdateFigureAlt } from '@/hooks/useFigureAltReview';
+import { apiErrorOf } from '@/services/epub-from-pdf.service';
+import { useFigures, useUpdateFigureAlt, useUpdateFigureShortAlt } from '@/hooks/useFigureAltReview';
 import { FigureCropPreview } from './FigureCropPreview';
 import {
   FIGURE_ALT_MAX_LENGTH,
@@ -43,6 +50,7 @@ export function FiguresReviewModal({ isOpen, onClose, jobId, pdfUrl, disabled, d
   const [filter, setFilter] = useState<'needs-attention' | 'all'>('needs-attention');
   const figuresQuery = useFigures(jobId, { enabled: isOpen });
   const updateFigureAlt = useUpdateFigureAlt(jobId);
+  const updateFigureShortAlt = useUpdateFigureShortAlt(jobId);
 
   const figures = useMemo(() => figuresQuery.data ?? [], [figuresQuery.data]);
   const attentionCount = useMemo(() => figures.filter(needsAttention).length, [figures]);
@@ -107,7 +115,8 @@ export function FiguresReviewModal({ isOpen, onClose, jobId, pdfUrl, disabled, d
 
           {visibleFigures.map((figure) => (
             <FigureEditRow
-              key={figure.ref}
+              // Remounts with fresh drafts once a save's refetch changes what is stored.
+              key={`${figure.ref}:${figure.pdfAlt}:${figure.shortAlt}:${figure.longDescription}`}
               figure={figure}
               pdfUrl={pdfUrl}
               disabled={disabled}
@@ -119,6 +128,10 @@ export function FiguresReviewModal({ isOpen, onClose, jobId, pdfUrl, disabled, d
                   toast.error(getErrorMessage(err));
                   throw err;
                 }
+              }}
+              onSaveShortAlt={async (shortAlt) => {
+                await updateFigureShortAlt.mutateAsync({ ref: figure.ref, payload: { shortAlt } });
+                toast.success('Short alt saved');
               }}
             />
           ))}
@@ -139,35 +152,56 @@ const FLAG_LABELS: { key: keyof FigureAltReviewItem['flags']; label: string; var
   { key: 'onManualReviewList', label: 'Flagged for manual review', variant: 'info' },
 ];
 
+const LONG_DESCRIPTION_SOURCE: Record<'edit' | 'ai', string> = {
+  edit: 'Saved in this panel.',
+  ai: 'Drafted by AI.',
+};
+
 function FigureEditRow({
   figure,
   pdfUrl,
   disabled,
   onSave,
+  onSaveShortAlt,
 }: {
   figure: FigureAltReviewItem;
   pdfUrl: string;
   disabled: boolean;
   onSave: (payload: { alt: string; longDescription?: string }) => Promise<void>;
+  /** Stores the short alt in Ninja only (no PDF write). */
+  onSaveShortAlt: (shortAlt: string) => Promise<void>;
 }) {
-  const [alt, setAlt] = useState(figure.alt ?? '');
-  const [longDescription, setLongDescription] = useState(figure.longDescription ?? '');
+  // With /Alt holding the long description, the short alt is only what is
+  // stored for it -- never the long text (that was the reload bug).
+  const initialShort = figure.altIsLongDescription ? figure.shortAlt ?? '' : figure.alt ?? '';
+  const initialLong = figure.longDescription ?? '';
+  const [alt, setAlt] = useState(initialShort);
+  const [longDescription, setLongDescription] = useState(initialLong);
   const [showLongDescription, setShowLongDescription] = useState(figure.hasLongDescription);
   const [saving, setSaving] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  const [shortAltError, setShortAltError] = useState<string | null>(null);
 
   const altTrimmed = alt.trim();
   const longDescriptionTrimmed = longDescription.trim();
+  const shortChanged = altTrimmed !== initialShort.trim();
+  const longChanged = longDescriptionTrimmed !== initialLong.trim();
+  // Only the short alt changed on a figure whose /Alt is its long
+  // description: saved in Ninja only, the PDF is left as certified.
+  const shortAltOnly = figure.altIsLongDescription && !longChanged;
   const validationError =
     altTrimmed.length === 0
-      ? 'Alt text is required.'
+      ? figure.altIsLongDescription ? 'Short alt text is required.' : 'Alt text is required.'
       : altTrimmed.length > FIGURE_ALT_MAX_LENGTH
         ? `Alt text must be ${FIGURE_ALT_MAX_LENGTH} characters or fewer.`
         : longDescriptionTrimmed.length > FIGURE_LONG_DESCRIPTION_MAX_LENGTH
           ? `Long description must be ${FIGURE_LONG_DESCRIPTION_MAX_LENGTH} characters or fewer.`
-          : null;
+          : shortAltOnly && altTrimmed === longDescriptionTrimmed
+            ? 'The short alt must be shorter than the long description, not the same text.'
+            : null;
 
-  const isDirty = altTrimmed !== (figure.alt ?? '').trim() || longDescriptionTrimmed !== (figure.longDescription ?? '').trim();
+  const isDirty = shortChanged || longChanged;
+  const noteId = `short-alt-note-${figure.ref}`;
 
   const handleSave = async () => {
     if (validationError || disabled) return;
@@ -185,6 +219,23 @@ function FigureEditRow({
     }
   };
 
+  const handleSaveShortAlt = async () => {
+    if (validationError || disabled) return;
+    setSaving(true);
+    setShortAltError(null);
+    try {
+      await onSaveShortAlt(altTrimmed);
+      setAnnouncement(`Short alt saved for the figure on page ${figure.pageNumber}. The PDF and its certification are unchanged.`);
+    } catch (err) {
+      // Shown as the API sends it (e.g. 409 ALT_NOT_LONG_DESCRIPTION).
+      const message = apiErrorOf(err)?.message || getErrorMessage(err) || 'The short alt could not be saved.';
+      setShortAltError(message);
+      setAnnouncement(message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="border border-gray-200 rounded-md p-3 flex gap-3">
       <FigureCropPreview pdfUrl={pdfUrl} pageNumber={figure.pageNumber} bbox={figure.bbox} />
@@ -196,29 +247,41 @@ function FigureEditRow({
           {FLAG_LABELS.filter(({ key }) => figure.flags[key]).map(({ key, label, variant }) => (
             <Badge key={key} variant={variant} size="sm">{label}</Badge>
           ))}
+          {figure.altIsLongDescription && !figure.shortAlt && (
+            <Badge variant="info" size="sm">No short alt</Badge>
+          )}
         </div>
 
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-0.5" htmlFor={`alt-${figure.ref}`}>
-            Alt text
+            Short alt text
           </label>
           <textarea
             id={`alt-${figure.ref}`}
             value={alt}
-            onChange={(e) => setAlt(e.target.value)}
+            onChange={(e) => { setAlt(e.target.value); setShortAltError(null); }}
             rows={2}
             disabled={disabled || saving}
+            aria-describedby={figure.altIsLongDescription ? noteId : undefined}
             className="w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm disabled:bg-gray-50 disabled:text-gray-500"
           />
           <p className="mt-0.5 text-xs text-gray-400">{altTrimmed.length}/{FIGURE_ALT_MAX_LENGTH}</p>
+          {figure.altIsLongDescription && (
+            <p id={noteId} className="mt-0.5 text-xs text-gray-600">
+              {figure.shortAlt ? '' : 'No short alt yet: the long description is used as the alt text. '}
+              A short alt for this figure is stored in Ninja only: it doesn&apos;t change the PDF or its certification. The EPUB
+              uses it as the image&apos;s alt text, with the long description under it.
+            </p>
+          )}
         </div>
 
         <button
           type="button"
           onClick={() => setShowLongDescription((v) => !v)}
+          aria-expanded={showLongDescription}
           className="flex items-center gap-1 text-xs text-primary-600 hover:text-primary-700"
         >
-          {showLongDescription ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+          {showLongDescription ? <ChevronUp className="h-3 w-3" aria-hidden="true" /> : <ChevronDown className="h-3 w-3" aria-hidden="true" />}
           {figure.hasLongDescription || longDescriptionTrimmed ? 'Long description' : 'Add a long description'}
         </button>
 
@@ -233,16 +296,26 @@ function FigureEditRow({
               onChange={(e) => setLongDescription(e.target.value)}
               rows={3}
               disabled={disabled || saving}
-              placeholder="A longer, more detailed description -- used as the figure's accessible description instead of the short alt text above."
+              aria-describedby={figure.hasLongDescription ? `long-description-source-${figure.ref}` : undefined}
+              placeholder="A longer, more detailed description -- written to the PDF as the figure's alt text, with the short alt above kept for the EPUB."
               className="w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm disabled:bg-gray-50 disabled:text-gray-500"
             />
             <p className="mt-0.5 text-xs text-gray-400">{longDescriptionTrimmed.length}/{FIGURE_LONG_DESCRIPTION_MAX_LENGTH}</p>
+            {figure.hasLongDescription && (
+              <p id={`long-description-source-${figure.ref}`} className="mt-0.5 text-xs text-gray-600">
+                {figure.longDescriptionSource ? `${LONG_DESCRIPTION_SOURCE[figure.longDescriptionSource]} ` : ''}
+                {figure.altIsLongDescription
+                  ? "The PDF's alt text (/Alt) is this long description."
+                  : "The PDF's alt text (/Alt) is not this long description; saving writes it there."}
+              </p>
+            )}
           </div>
         )}
 
         {validationError && isDirty && (
           <p className="text-xs text-red-600">{validationError}</p>
         )}
+        {shortAltError && <p role="alert" className="text-xs text-red-600">{shortAltError}</p>}
 
         <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
 
@@ -252,15 +325,28 @@ function FigureEditRow({
               ? `Last edited by ${figure.lastEditedBy}${figure.lastEditedAt ? ` on ${new Date(figure.lastEditedAt).toLocaleDateString()}` : ''}`
               : 'No manual edits yet'}
           </p>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={handleSave}
-            disabled={disabled || saving || !isDirty || !!validationError}
-            className={cn(!isDirty && 'opacity-50')}
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
-          </Button>
+          {shortAltOnly ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleSaveShortAlt}
+              disabled={disabled || saving || !shortChanged || !!validationError}
+              aria-describedby={noteId}
+              className={cn(!shortChanged && 'opacity-50')}
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : figure.shortAlt ? 'Save short alt' : 'Add short alt'}
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={handleSave}
+              disabled={disabled || saving || !isDirty || !!validationError}
+              className={cn(!isDirty && 'opacity-50')}
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
+            </Button>
+          )}
         </div>
       </div>
     </div>

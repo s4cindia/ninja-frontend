@@ -5,7 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { figureAltReviewService } from '@/services/figureAltReview.service';
-import type { UpdateFigureAltRequest } from '@/types/figureAltReview.types';
+import type { UpdateFigureAltRequest, UpdateFigureShortAltRequest } from '@/types/figureAltReview.types';
 
 const FIGURES_KEY = (jobId: string) => ['pdf-figures', jobId] as const;
 
@@ -34,6 +34,19 @@ export function useUpdateFigureAlt(jobId: string | undefined) {
   return useMutation({
     mutationFn: ({ ref, payload }: { ref: string; payload: UpdateFigureAltRequest }) =>
       figureAltReviewService.updateFigureAlt(jobId!, ref, payload),
+    onSuccess: () => {
+      if (!jobId) return;
+      queryClient.invalidateQueries({ queryKey: FIGURES_KEY(jobId) });
+    },
+  });
+}
+
+/** Saves a short alt in Ninja only (no PDF write); same invalidation as above. */
+export function useUpdateFigureShortAlt(jobId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ref, payload }: { ref: string; payload: UpdateFigureShortAltRequest }) =>
+      figureAltReviewService.updateFigureShortAlt(jobId!, ref, payload),
     onSuccess: () => {
       if (!jobId) return;
       queryClient.invalidateQueries({ queryKey: FIGURES_KEY(jobId) });
