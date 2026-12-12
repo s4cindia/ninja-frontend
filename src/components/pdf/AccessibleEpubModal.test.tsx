@@ -228,4 +228,16 @@ describe('AccessibleEpubModal', () => {
     expect(screen.getByRole('heading', { name: 'Build status' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Publication' })).not.toBeInTheDocument();
   });
+
+  it('rebuilds from the cover notice and reloads the modal (PR I)', async () => {
+    load(generation({ canGenerate: true }), release());
+    svc.getEpubMetadata.mockResolvedValue(metadataState({ viewerCanConfirm: true, cover: { rebuildRequired: true } }));
+    svc.generateEpub.mockResolvedValue(undefined as never);
+    renderModal();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Rebuild EPUB' }));
+    await waitFor(() => expect(svc.generateEpub).toHaveBeenCalledWith('job-1'));
+    await waitFor(() => expect(svc.getEpubMetadata).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('status')).toHaveTextContent('The EPUB rebuild has started.');
+  });
 });

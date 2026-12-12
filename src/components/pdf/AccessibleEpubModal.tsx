@@ -15,7 +15,8 @@
  * Phase 2 (PR H) adds, between the two: the build (status, issues in plain
  * words, counts, earlier versions), the publication settings (creators and
  * publisher, hazards, summary, each confirmed by the Team Leader or an
- * admin), the cover as it stands, and the features the EPUB claims. Blockers
+ * admin), the cover (upload, page 1, confirm, rebuild: PR I), and the
+ * features the EPUB claims. Blockers
  * are shown in plain words; saves and confirmations are announced in a
  * status region.
  */
@@ -37,7 +38,8 @@ import {
   type EpubReleaseState,
 } from '@/services/epub-from-pdf.service';
 import { blockerInPlainWords } from './epub/epubPlainWords';
-import { CoverSection, HazardsSection, PublicationSection, SummarySection } from './epub/EpubMetadataSections';
+import { HazardsSection, PublicationSection, SummarySection } from './epub/EpubMetadataSections';
+import { CoverSection } from './epub/EpubCoverSection';
 import { BuildStatusSection, FeaturesSection } from './epub/EpubBuildSections';
 
 const MIN_REASON = 5;
@@ -394,7 +396,10 @@ export function AccessibleEpubModal({ isOpen, onClose, jobId }: AccessibleEpubMo
               key={`sum-${JSON.stringify([metadata.summary.override, metadata.summary.generated])}`}
               jobId={jobId} metadata={metadata} onUpdated={onMetadataUpdated} announce={announce}
             />
-            <CoverSection metadata={metadata} />
+            <CoverSection
+              jobId={jobId} metadata={metadata} onUpdated={onMetadataUpdated} announce={announce}
+              rebuild={{ canRebuild: generation.canGenerate, onRebuilt: reload }}
+            />
           </>
         )}
         {partError.metadata && <p role="alert" className="mb-5 text-sm text-red-600">{partError.metadata}</p>}
