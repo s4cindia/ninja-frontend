@@ -1,7 +1,7 @@
 /**
  * Accessible EPUB modal, Phase 2 (PR H): the EPUB's publication settings --
- * creators and publisher, accessibility hazards, accessibility summary --
- * and the cover as it stands (upload and confirmation come later).
+ * creators and publisher, accessibility hazards, accessibility summary.
+ * The cover has its own section (EpubCoverSection, PR I).
  *
  * The backend decides who may confirm (the job owner's Team Leader or an
  * admin: viewerCanConfirm) and keeps the rules: saving a changed value
@@ -14,16 +14,14 @@ import { useId, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, Plus, X } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { AccessibilityHazardsSelector } from '@/components/batch/AccessibilityHazardsSelector';
-import { getErrorMessage } from '@/services/api';
 import { useAuthStore } from '@/stores/auth.store';
 import {
-  apiErrorOf,
-  epubFromPdfService,
   type EpubConfirmation,
   type EpubMetadataState,
   type EpubMetadataUpdate,
 } from '@/services/epub-from-pdf.service';
 import { hazardWords, selectorValueOf, storedValueOf, type SelectorHazardValue } from './epubPlainWords';
+import { useMetadataSave } from './useMetadataSave';
 
 export interface MetadataSectionProps {
   jobId: string;
@@ -59,29 +57,7 @@ export function ConfirmationNote({ confirmed }: { confirmed: EpubConfirmation | 
 
 const NOT_LEADER_NOTE = "Only the job owner's Team Leader or an admin can confirm.";
 
-/** Sends one update; reports the API's message (e.g. a 422) in an alert, announces success. */
-function useMetadataSave({ jobId, onUpdated, announce }: Omit<MetadataSectionProps, 'metadata'>) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const run = async (body: EpubMetadataUpdate, success: (next: EpubMetadataState) => string): Promise<boolean> => {
-    setSaving(true);
-    setError(null);
-    try {
-      const next = await epubFromPdfService.updateEpubMetadata(jobId, body);
-      onUpdated(next);
-      announce(success(next));
-      return true;
-    } catch (err) {
-      setError(apiErrorOf(err)?.message || getErrorMessage(err) || 'The change could not be saved.');
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
-  return { saving, error, run };
-}
-
-function ErrorAlert({ error }: { error: string | null }) {
+export function ErrorAlert({ error }: { error: string | null }) {
   return error ? <p role="alert" className="text-sm text-red-600">{error}</p> : null;
 }
 
@@ -329,47 +305,6 @@ export function SummarySection(props: MetadataSectionProps) {
           </Button>
         </div>
       </div>
-    </section>
-  );
-}
-
-// ─── Cover (read-only until PR I) ────────────────────────────────────────
-
-const COVER_SOURCE: Record<EpubMetadataState['cover']['source'], string> = {
-  upload: "The publisher's uploaded cover.",
-  'pdf-page': 'Page 1 of the certified PDF, rendered when the EPUB is built.',
-};
-
-export function CoverSection({ metadata }: { metadata: EpubMetadataState }) {
-  const { cover } = metadata;
-  const built = cover.latestBuild;
-  return (
-    <section aria-labelledby="epub-cover-heading" className="mb-5">
-      <h3 id="epub-cover-heading" className="text-sm font-semibold text-gray-800 mb-1">Cover</h3>
-      <ConfirmationNote confirmed={cover.confirmed} />
-      <p className="text-xs text-gray-600 mt-1">{COVER_SOURCE[cover.source]}</p>
-      {cover.rebuildRequired && (
-        <p className="mt-1 flex items-start gap-1.5 text-sm font-medium text-amber-800">
-          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-          Rebuild required: the latest EPUB doesn&apos;t have this cover yet.
-        </p>
-      )}
-      {cover.previewUrl ? (
-        <div className="mt-2 flex items-start gap-3">
-          <img src={cover.previewUrl} alt="Preview of the current cover" className="h-40 w-auto border border-gray-200 rounded" />
-          <div className="text-xs text-gray-500">
-            {built && <p>{built.width}×{built.height} px, {built.mediaType === 'image/jpeg' ? 'JPEG' : 'PNG'} (latest build)</p>}
-            <a href={cover.previewUrl} target="_blank" rel="noopener noreferrer" className="text-primary-600 underline">
-              Open the cover image
-            </a>
-          </div>
-        </div>
-      ) : (
-        <p className="mt-1 text-xs text-gray-500">
-          {cover.source === 'pdf-page' ? 'No preview yet: the cover is made when the EPUB is built.' : 'No preview available.'}
-        </p>
-      )}
-      <p className="mt-2 text-xs text-gray-500 italic">Uploading a cover and confirming it will be added here in the next update.</p>
     </section>
   );
 }

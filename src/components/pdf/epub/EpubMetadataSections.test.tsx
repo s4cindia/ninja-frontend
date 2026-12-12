@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { epubFromPdfService, type EpubMetadataState } from '@/services/epub-from-pdf.service';
 import { useAuthStore } from '@/stores/auth.store';
-import { CoverSection, HazardsSection, PublicationSection, SummarySection } from './EpubMetadataSections';
+import { HazardsSection, PublicationSection, SummarySection } from './EpubMetadataSections';
 import { metadataState } from './testFixtures';
 
 vi.mock('@/services/epub-from-pdf.service', async () => {
@@ -197,25 +197,5 @@ describe('SummarySection', () => {
   it('says to build first when no summary has been generated', () => {
     setup(SummarySection, metadataState({ summary: { override: null, generated: null } }));
     expect(screen.getByText(/build it to see the text/)).toBeInTheDocument();
-  });
-});
-
-describe('CoverSection', () => {
-  it('shows the preview, source and rebuild notice, with upload left for later', () => {
-    render(<CoverSection metadata={metadataState({ cover: {
-      source: 'upload', fileId: 'f-1', rebuildRequired: true, previewUrl: 'https://example.test/cover.png',
-      latestBuild: { source: 'pdf-page', fileId: 'f-0', sha256: 'b'.repeat(64), mediaType: 'image/png', width: 1060, height: 1600 },
-    } })} />);
-    expect(screen.getByRole('img', { name: 'Preview of the current cover' })).toHaveAttribute('src', 'https://example.test/cover.png');
-    expect(screen.getByText("The publisher's uploaded cover.")).toBeInTheDocument();
-    expect(screen.getByText(/Rebuild required/)).toBeInTheDocument();
-    expect(screen.getByText('Not confirmed')).toBeInTheDocument();
-    expect(screen.getByText(/will be added here in the next update/)).toBeInTheDocument();
-  });
-
-  it('explains a page-1 cover with no build yet', () => {
-    render(<CoverSection metadata={metadataState()} />);
-    expect(screen.getByText(/the cover is made when the EPUB is built/)).toBeInTheDocument();
-    expect(screen.queryByText(/Rebuild required/)).not.toBeInTheDocument();
   });
 });

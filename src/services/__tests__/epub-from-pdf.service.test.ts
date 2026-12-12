@@ -1,10 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { AxiosError, AxiosHeaders } from 'axios';
 
-vi.mock('../api', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }));
+vi.mock('../api', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 
 import { api } from '../api';
 import {
+  EpubCoverTooLargeError,
+  resetEpubCover,
+  uploadEpubCover,
   apiErrorOf,
   getEpubBuild,
   getEpubMetadata,
@@ -20,6 +23,7 @@ import {
 const mockGet = vi.mocked(api.get);
 const mockPost = vi.mocked(api.post);
 const mockPut = vi.mocked(api.put);
+const mockDelete = vi.mocked(api.delete);
 
 function axiosError(status: number, data: unknown) {
   return new AxiosError('fail', String(status), undefined, undefined, {
@@ -73,5 +77,49 @@ describe('epub-from-pdf.service', () => {
       .toEqual({ status: 422, code: 'HAZARDS_UNKNOWN', message: 'State the hazards.' });
     expect(apiErrorOf(axiosError(500, 'oops'))).toBeNull();
     expect(apiErrorOf(new Error('x'))).toBeNull();
+  });
+
+  describe('cover upload (Phase 2, PR I)', () => {
+    const file = (bytes: number) => new File([new Uint8Array(bytes)], 'cover.png', { type: 'image/png' });
+    const presigned = { uploadUrl: 'https://storage.example.test/put', expiresIn: 1800, contentType: 'image/png', uploadId: 'u-1', maxBytes: 100 };
+
+    it('presigns, PUTs the file with the signed content type, then confirms', async () => {
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      vi.stubGlobal('fetch', fetchMock);
+      mockPost.mockResolvedValueOnce({ data: { data: presigned } }).mockResolvedValueOnce({ data: { data: { coverChange: { rebuildRequired: true, message: 'm' } } } });
+      const steps: string[] = [];
+      const f = file(10);
+
+      await expect(uploadEpubCover('job-1', f, (s) => steps.push(s))).resolves.toEqual({ coverChange: { rebuildRequired: true, message: 'm' } });
+      expect(mockPost).toHaveBeenNthCalledWith(1, '/pdf/job-1/epub-cover/upload-url', { filename: 'cover.png' });
+      expect(fetchMock).toHaveBeenCalledWith(presigned.uploadUrl, { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: f });
+      expect(mockPost).toHaveBeenNthCalledWith(2, '/pdf/job-1/epub-cover/confirm', { uploadId: 'u-1', originalFileName: 'cover.png' });
+      expect(steps).toEqual(['uploading', 'checking']);
+      vi.unstubAllGlobals();
+    });
+
+    it('refuses a file over maxBytes before uploading it', async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+      mockPost.mockResolvedValueOnce({ data: { data: presigned } });
+      await expect(uploadEpubCover('job-1', file(101))).rejects.toBeInstanceOf(EpubCoverTooLargeError);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(mockPost).toHaveBeenCalledTimes(1);
+      vi.unstubAllGlobals();
+    });
+
+    it('does not confirm when the storage PUT fails', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 }));
+      mockPost.mockResolvedValueOnce({ data: { data: presigned } });
+      await expect(uploadEpubCover('job-1', file(10))).rejects.toThrow('storage answered 403');
+      expect(mockPost).toHaveBeenCalledTimes(1);
+      vi.unstubAllGlobals();
+    });
+
+    it('resets to page 1 with DELETE /epub-cover', async () => {
+      mockDelete.mockResolvedValue({ data: { data: { reset: true } } });
+      await expect(resetEpubCover('job-1')).resolves.toEqual({ reset: true });
+      expect(mockDelete).toHaveBeenCalledWith('/pdf/job-1/epub-cover');
+    });
   });
 });

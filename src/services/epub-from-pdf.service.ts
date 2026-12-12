@@ -223,6 +223,69 @@ export async function getEpubBuild(jobId: string): Promise<EpubBuildState> {
   return response.data.data;
 }
 
+// ─── Cover (Phase 2, ninja-backend PR G) ──────────────────────────────────
+
+/** What a cover change means for the EPUB (a change reaches it only with a rebuild). */
+export interface EpubCoverChange { rebuildRequired: boolean; message: string }
+
+/** Response of the cover confirm and reset calls: the new state plus what changed. */
+export type EpubCoverUpdateResult = EpubMetadataState & { coverChange: EpubCoverChange };
+
+export interface EpubCoverUploadUrl {
+  uploadUrl: string;
+  expiresIn: number;
+  contentType: string;
+  uploadId: string;
+  maxBytes: number;
+}
+
+/** Thrown before anything is sent when the file is over the API's size limit. */
+export class EpubCoverTooLargeError extends Error {
+  constructor(readonly bytes: number, readonly maxBytes: number) {
+    super(`The cover is ${(bytes / 1024 / 1024).toFixed(1)} MB; the limit is ${(maxBytes / 1024 / 1024).toFixed(0)} MB.`);
+    this.name = 'EpubCoverTooLargeError';
+  }
+}
+
+export async function getEpubCoverUploadUrl(jobId: string, filename: string): Promise<EpubCoverUploadUrl> {
+  const response = await api.post(`${base(jobId)}/epub-cover/upload-url`, { filename });
+  return response.data.data;
+}
+
+export async function confirmEpubCoverUpload(
+  jobId: string,
+  data: { uploadId: string; originalFileName: string },
+): Promise<EpubCoverUpdateResult> {
+  const response = await api.post(`${base(jobId)}/epub-cover/confirm`, data);
+  return response.data.data;
+}
+
+/** Back to page 1 of the PDF, rendered when the EPUB is built. */
+export async function resetEpubCover(jobId: string): Promise<EpubCoverUpdateResult> {
+  const response = await api.delete(`${base(jobId)}/epub-cover`);
+  return response.data.data;
+}
+
+/**
+ * Upload a cover: presign, PUT the file to its staging key, then ask the
+ * API to validate it (size, dimensions, colour space...) and make it the
+ * cover. A refused upload keeps the previous cover; its 422 carries the
+ * reason (read it with apiErrorOf).
+ */
+export async function uploadEpubCover(
+  jobId: string,
+  file: File,
+  onStep?: (step: 'uploading' | 'checking') => void,
+): Promise<EpubCoverUpdateResult> {
+  const { uploadUrl, uploadId, contentType, maxBytes } = await getEpubCoverUploadUrl(jobId, file.name);
+  if (maxBytes && file.size > maxBytes) throw new EpubCoverTooLargeError(file.size, maxBytes);
+  onStep?.('uploading');
+  const s3Res = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': contentType }, body: file });
+  if (!s3Res.ok) throw new Error(`The cover could not be uploaded (storage answered ${s3Res.status}). Try again.`);
+  onStep?.('checking');
+  return confirmEpubCoverUpload(jobId, { uploadId, originalFileName: file.name });
+}
+
 /** The API's error code and message, when the response carries one (e.g. 422 HAZARDS_UNKNOWN). */
 export function apiErrorOf(err: unknown): { status: number; code: string; message: string } | null {
   if (!isAxiosError(err) || !err.response) return null;
@@ -240,6 +303,10 @@ export const epubFromPdfService = {
   getEpubMetadata,
   updateEpubMetadata,
   getEpubBuild,
+  getEpubCoverUploadUrl,
+  confirmEpubCoverUpload,
+  resetEpubCover,
+  uploadEpubCover,
 };
 
 /** A short-lived download URL for the released EPUB file. */
