@@ -32,6 +32,7 @@ import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { Dialog, DialogContent } from '@/components/ui/Dialog';
+import { CopyJobIdButton } from '@/components/jobs';
 import { MatterhornSummary } from '@/components/pdf/MatterhornSummary';
 import { PacReportModal } from '@/components/pdf/PacReportModal';
 import { AcrobatReportModal } from '@/components/pdf/AcrobatReportModal';
@@ -1709,6 +1710,12 @@ export const PdfAuditResultsPage: React.FC = () => {
                 <FileText className="h-7 w-7 text-primary-600" />
                 <div>
                   <h1 className="text-2xl font-bold text-gray-900">{auditResult.fileName}</h1>
+                  {jobId && (
+                    <div className="flex items-center gap-1.5 mt-0.5" data-testid="job-id">
+                      <span className="text-xs font-mono text-gray-500">Job ID: {jobId}</span>
+                      <CopyJobIdButton jobId={jobId} />
+                    </div>
+                  )}
                   <p className="text-sm text-gray-600 mt-1">
                     {auditResult.pageCount} pages • {Math.round(auditResult.fileSize / 1024)} KB
                     {auditResult.metadata?.pdfVersion && ` • PDF ${auditResult.metadata.pdfVersion}`}

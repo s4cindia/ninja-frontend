@@ -17,7 +17,8 @@ import {
   IssuesTable,
   JobActions,
   RawDataToggle,
-  JobDetailSkeleton
+  JobDetailSkeleton,
+  CopyJobIdButton
 } from '@/components/jobs';
 import { parseJobOutput, extractDownloadUrl } from '@/types/job-output.types';
 import { epubScoreCompleteness } from '@/utils/epubScoreCompleteness';
@@ -140,7 +141,13 @@ export function JobDetails() {
       ]} />
 
       <div className="flex items-center justify-between mb-6" data-testid="job-detail-header">
-        <h1 className="text-2xl font-bold text-gray-900">{fileName}</h1>
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">{fileName}</h1>
+          <div className="flex items-center gap-1.5 mt-1" data-testid="job-id">
+            <span className="text-xs font-mono text-gray-500">Job ID: {job.id}</span>
+            <CopyJobIdButton jobId={job.id} />
+          </div>
+        </div>
         <div className="flex gap-2">
           <Link to={backPath}>
             <Button variant="outline" data-testid="back-button">

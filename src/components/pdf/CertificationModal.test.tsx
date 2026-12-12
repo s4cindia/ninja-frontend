@@ -82,7 +82,13 @@ function tickAllAttestations() {
 }
 
 describe('CertificationModal', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // The certify form's draft persists in sessionStorage per jobId (see
+    // CertifyForm) -- clear it so one test's in-progress draft can't leak
+    // into the next test reusing the same jobId.
+    sessionStorage.clear();
+  });
 
   it('certifies with the four attestations, an Acrobat waiver and WCAG-side PAC waivers', async () => {
     load(state());
@@ -243,5 +249,47 @@ describe('CertificationModal', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('This job has no remediated PDF yet');
     expect(screen.queryByRole('button', { name: 'Certify PDF' })).not.toBeInTheDocument();
+  });
+
+  describe('in-progress draft', () => {
+    it('keeps the attestations, PDF/UA error count and notes after the modal is closed and reopened', async () => {
+      load(state(), acrobat({ failed: 0, failedRules: [] }), pac({ fail: 0 }));
+      const onClose = vi.fn();
+      const { rerender } = render(<CertificationModal isOpen onClose={onClose} jobId="job-1" />);
+
+      await screen.findByRole('button', { name: 'Certify PDF' });
+      tickAllAttestations();
+      fireEvent.change(screen.getByLabelText('PDF/UA errors shown by PAC (must be 0)'), { target: { value: '0' } });
+      fireEvent.change(screen.getByLabelText('Notes (optional)'), { target: { value: 'Draft note' } });
+
+      // Dialog unmounts its content while closed (see Dialog.tsx), so this
+      // exercises the real loss-of-state path, not just a visual hide.
+      rerender(<CertificationModal isOpen={false} onClose={onClose} jobId="job-1" />);
+      rerender(<CertificationModal isOpen onClose={onClose} jobId="job-1" />);
+
+      await screen.findByRole('button', { name: 'Certify PDF' });
+      expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(4);
+      expect(screen.getByLabelText('PDF/UA errors shown by PAC (must be 0)')).toHaveValue(0);
+      expect(screen.getByLabelText('Notes (optional)')).toHaveValue('Draft note');
+    });
+
+    it('clears the draft once certification succeeds, so a fresh certify attempt starts blank', async () => {
+      load(state(), acrobat({ failed: 0, failedRules: [] }), pac({ fail: 0 }));
+      cert.certifyJob.mockResolvedValue(certification());
+      renderModal();
+
+      await screen.findByRole('button', { name: 'Certify PDF' });
+      tickAllAttestations();
+      fireEvent.change(screen.getByLabelText('PDF/UA errors shown by PAC (must be 0)'), { target: { value: '0' } });
+      fireEvent.change(screen.getByLabelText('Notes (optional)'), { target: { value: 'Draft note' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Certify PDF' }));
+
+      await waitFor(() => expect(cert.certifyJob).toHaveBeenCalled());
+      // reload() remounts CertifyForm (key={reloadKey}) -- confirms the just-
+      // submitted draft was cleared, not echoed back into the fresh mount.
+      await waitFor(() => expect(cert.getCertification).toHaveBeenCalledTimes(2));
+      expect(screen.getAllByRole('checkbox', { checked: false })).toHaveLength(4);
+      expect(screen.getByLabelText('Notes (optional)')).toHaveValue('');
+    });
   });
 });

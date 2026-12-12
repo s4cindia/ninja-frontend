@@ -213,6 +213,53 @@ interface PacWaiverDraft { check: string; count: string; reason: string }
 
 const EMPTY_PAC_WAIVER: PacWaiverDraft = { check: '', count: '', reason: '' };
 
+/**
+ * The certify form's own in-progress draft (attestations, the PAC/UA error
+ * count, and notes) -- closing the modal mid-fill-in used to silently lose
+ * all three. Kept in sessionStorage, not localStorage, so it never leaks
+ * across users sharing a device and clears itself when the browser session
+ * ends; explicitly cleared once certification actually succeeds, since the
+ * next certify attempt (if any) starts from a clean slate, not a stale one.
+ */
+interface CertificationDraft {
+  attestations: CertificationAttestations;
+  pdfUaErrors: string;
+  notes: string;
+}
+
+const certificationDraftKey = (jobId: string) => `pdf-certification-draft:${jobId}`;
+
+function loadCertificationDraft(jobId: string): CertificationDraft | null {
+  try {
+    const raw = sessionStorage.getItem(certificationDraftKey(jobId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CertificationDraft>;
+    return {
+      attestations: { ...NO_ATTESTATIONS, ...parsed.attestations },
+      pdfUaErrors: typeof parsed.pdfUaErrors === 'string' ? parsed.pdfUaErrors : '',
+      notes: typeof parsed.notes === 'string' ? parsed.notes : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCertificationDraft(jobId: string, draft: CertificationDraft): void {
+  try {
+    sessionStorage.setItem(certificationDraftKey(jobId), JSON.stringify(draft));
+  } catch {
+    // sessionStorage unavailable (private browsing, quota) -- the draft just won't survive a close.
+  }
+}
+
+function clearCertificationDraft(jobId: string): void {
+  try {
+    sessionStorage.removeItem(certificationDraftKey(jobId));
+  } catch {
+    // ignore
+  }
+}
+
 function CertifyForm({
   jobId,
   acrobat,
@@ -227,14 +274,23 @@ function CertifyForm({
   const failedRules = acrobat?.failedRules ?? [];
   const pacFail = pac?.fail ?? 0;
 
-  const [attestations, setAttestations] = useState<CertificationAttestations>(NO_ATTESTATIONS);
+  const [attestations, setAttestations] = useState<CertificationAttestations>(
+    () => loadCertificationDraft(jobId)?.attestations ?? NO_ATTESTATIONS
+  );
   const [acrobatReasons, setAcrobatReasons] = useState<Record<string, string>>({});
-  const [pdfUaErrors, setPdfUaErrors] = useState('');
+  const [pdfUaErrors, setPdfUaErrors] = useState(() => loadCertificationDraft(jobId)?.pdfUaErrors ?? '');
   const [pacWaivers, setPacWaivers] = useState<PacWaiverDraft[]>(() => (pacFail > 0 ? [{ ...EMPTY_PAC_WAIVER }] : []));
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(() => loadCertificationDraft(jobId)?.notes ?? '');
   const [formError, setFormError] = useState<string | null>(null);
   const [problems, setProblems] = useState<CertificationProblem[] | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Persists the draft on every change so closing the modal mid-fill-in (or
+  // reloading the page) doesn't lose it -- restored above via each field's
+  // lazy initializer. Cleared on a successful certify (see submit() below).
+  useEffect(() => {
+    saveCertificationDraft(jobId, { attestations, pdfUaErrors, notes });
+  }, [jobId, attestations, pdfUaErrors, notes]);
 
   const waivedOccurrences = pacWaivers.reduce((sum, w) => {
     const n = Number(w.count);
@@ -289,6 +345,7 @@ function CertifyForm({
         pacPdfUaErrors: ua,
         pacWaivers: pacWaivers.map((w) => ({ check: w.check.trim(), count: Number(w.count), reason: w.reason.trim() })),
       });
+      clearCertificationDraft(jobId);
       onCertified();
     } catch (err) {
       const blocked = certificationBlockedProblems(err);

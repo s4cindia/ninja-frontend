@@ -277,9 +277,12 @@ function Axes4LiveCheckPanel({
 // here — losing an unsaved draft on tab switch is normal form behavior, not
 // data loss of a completed action.
 
-const EXTERNAL_PAC_SUMMARY_FIELDS: { key: keyof JobExternalPacReportSummary; label: string }[] = [
+const EXTERNAL_PAC_SUMMARY_FIELDS: { key: keyof JobExternalPacReportSummary; label: string; required?: boolean }[] = [
   { key: 'pass', label: 'Pass' },
-  { key: 'fail', label: 'Fail' },
+  // Required: a missing Fail count here is exactly what certification's own
+  // PAC_FAIL_COUNT_MISSING check blocks on later -- catching it at upload
+  // time, when the report is in hand, is a clearer place to fix it.
+  { key: 'fail', label: 'Fail', required: true },
   { key: 'untested', label: 'Untested' },
   { key: 'humanRequired', label: 'Human Required' },
   { key: 'notApplicable', label: 'Not Applicable' },
@@ -313,6 +316,7 @@ function ExternalPacReportPanel({
     pass: '', fail: '', untested: '', humanRequired: '', notApplicable: '',
   });
   const [formError, setFormError] = useState<string | null>(null);
+  const [failFieldError, setFailFieldError] = useState<string | null>(null);
   const [isRefreshingDownload, setIsRefreshingDownload] = useState(false);
 
   const handleDownloadClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -329,12 +333,24 @@ function ExternalPacReportPanel({
 
   const handleUpload = () => {
     setFormError(null);
+    setFailFieldError(null);
     if (!file) {
       setFormError('Choose a PAC report file first.');
       return;
     }
-    const summary: JobExternalPacReportSummary = {};
+
+    const failRaw = counts.fail.trim();
+    const failCount = Number(failRaw);
+    if (!failRaw || !Number.isInteger(failCount) || failCount < 0) {
+      setFailFieldError(
+        !failRaw ? 'Enter the Fail count shown in the PAC report.' : 'Fail must be a whole number of 0 or more.'
+      );
+      return;
+    }
+
+    const summary: JobExternalPacReportSummary = { fail: failCount };
     for (const { key, label } of EXTERNAL_PAC_SUMMARY_FIELDS) {
+      if (key === 'fail') continue;
       const raw = counts[key].trim();
       if (!raw) continue;
       const n = Number(raw);
@@ -415,18 +431,33 @@ function ExternalPacReportPanel({
             className="block w-full text-sm text-gray-600 file:mr-3 file:py-1 file:px-2 file:rounded file:border file:border-gray-300 file:text-xs file:bg-white hover:file:bg-gray-50"
           />
         </div>
-        {EXTERNAL_PAC_SUMMARY_FIELDS.map(({ key, label }) => (
+        {EXTERNAL_PAC_SUMMARY_FIELDS.map(({ key, label, required }) => (
           <div key={key}>
-            <label htmlFor={`job-external-pac-report-${key}`} className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
+            <label htmlFor={`job-external-pac-report-${key}`} className="block text-xs font-medium text-gray-600 mb-1">
+              {label}
+            </label>
             <input
               id={`job-external-pac-report-${key}`}
               type="number"
               min={0}
               step={1}
               value={counts[key]}
-              onChange={(e) => setCounts((prev) => ({ ...prev, [key]: e.target.value }))}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary-500"
+              onChange={(e) => {
+                setCounts((prev) => ({ ...prev, [key]: e.target.value }));
+                if (key === 'fail') setFailFieldError(null);
+              }}
+              aria-required={required || undefined}
+              aria-invalid={(key === 'fail' && !!failFieldError) || undefined}
+              aria-describedby={key === 'fail' && failFieldError ? 'job-external-pac-report-fail-error' : undefined}
+              className={`w-full px-3 py-2 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-primary-500 ${
+                key === 'fail' && failFieldError ? 'border-red-500' : 'border-gray-300'
+              }`}
             />
+            {key === 'fail' && failFieldError && (
+              <p id="job-external-pac-report-fail-error" role="alert" className="mt-1 text-xs text-red-600">
+                {failFieldError}
+              </p>
+            )}
           </div>
         ))}
       </div>

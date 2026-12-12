@@ -428,6 +428,7 @@ describe('PacReportModal', () => {
       const file = new File(['pac-bytes'], 'report.pdf', { type: 'application/pdf' });
       fireEvent.change(screen.getByLabelText('PAC Report File'), { target: { files: [file] } });
       fireEvent.change(screen.getByLabelText('Pass'), { target: { value: '40' } });
+      fireEvent.change(screen.getByLabelText('Fail'), { target: { value: '2' } });
       fireEvent.click(screen.getByRole('button', { name: 'Upload PAC Report' }));
 
       await waitFor(() => expect(mockUploadJobExternalPacReportFile).toHaveBeenCalledWith('job-1', file));
@@ -435,7 +436,7 @@ describe('PacReportModal', () => {
         uploadId: '6f1c2b0e-3d4a-4b5c-8d9e-0f1a2b3c4d5e',
         originalFileName: 'report.pdf',
         mimeType: 'application/pdf',
-        summary: { pass: 40 },
+        summary: { pass: 40, fail: 2 },
       });
       expect(await screen.findByText('report.pdf')).toBeInTheDocument();
       expect(screen.getByText('Download')).toBeInTheDocument();
@@ -452,6 +453,7 @@ describe('PacReportModal', () => {
 
       const file = new File(['pac-bytes'], 'report.pdf', { type: 'application/pdf' });
       fireEvent.change(screen.getByLabelText('PAC Report File'), { target: { files: [file] } });
+      fireEvent.change(screen.getByLabelText('Fail'), { target: { value: '0' } });
       fireEvent.click(screen.getByRole('button', { name: 'Upload PAC Report' }));
 
       await waitFor(() => expect(mockConfirmJobExternalPacReportUpload).toHaveBeenCalled());
@@ -472,6 +474,60 @@ describe('PacReportModal', () => {
 
       expect(await screen.findByText('Fail must be a whole number of 0 or more.')).toBeInTheDocument();
       expect(mockUploadJobExternalPacReportFile).not.toHaveBeenCalled();
+    });
+
+    it('requires the Fail count on upload, with a clear inline error, and does not call the upload service', async () => {
+      mockGetJobExternalPacReport.mockResolvedValue(null);
+
+      render(<PacReportModal isOpen jobId="job-1" onClose={() => {}} isOwner />);
+      fireEvent.click(await screen.findByRole('tab', { name: 'External PAC Report' }));
+      await screen.findByLabelText('PAC Report File');
+
+      const file = new File(['pac-bytes'], 'report.pdf', { type: 'application/pdf' });
+      fireEvent.change(screen.getByLabelText('PAC Report File'), { target: { files: [file] } });
+      // Pass is filled in, but Fail (required) is left blank.
+      fireEvent.change(screen.getByLabelText('Pass'), { target: { value: '12' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Upload PAC Report' }));
+
+      const failError = await screen.findByText('Enter the Fail count shown in the PAC report.');
+      expect(failError).toBeInTheDocument();
+      expect(screen.getByLabelText('Fail')).toHaveAttribute('aria-invalid', 'true');
+      expect(mockUploadJobExternalPacReportFile).not.toHaveBeenCalled();
+    });
+
+    it('clears the Fail inline error once the operator starts fixing it', async () => {
+      mockGetJobExternalPacReport.mockResolvedValue(null);
+
+      render(<PacReportModal isOpen jobId="job-1" onClose={() => {}} isOwner />);
+      fireEvent.click(await screen.findByRole('tab', { name: 'External PAC Report' }));
+      await screen.findByLabelText('PAC Report File');
+
+      const file = new File(['pac-bytes'], 'report.pdf', { type: 'application/pdf' });
+      fireEvent.change(screen.getByLabelText('PAC Report File'), { target: { files: [file] } });
+      fireEvent.click(screen.getByRole('button', { name: 'Upload PAC Report' }));
+      await screen.findByText('Enter the Fail count shown in the PAC report.');
+
+      fireEvent.change(screen.getByLabelText('Fail'), { target: { value: '3' } });
+
+      expect(screen.queryByText('Enter the Fail count shown in the PAC report.')).not.toBeInTheDocument();
+    });
+
+    it('still allows the other counts to be left blank when Fail is provided', async () => {
+      mockGetJobExternalPacReport.mockResolvedValue(null);
+      mockUploadJobExternalPacReportFile.mockResolvedValue({});
+      mockConfirmJobExternalPacReportUpload.mockResolvedValue(buildExternalReport());
+
+      render(<PacReportModal isOpen jobId="job-1" onClose={() => {}} isOwner />);
+      fireEvent.click(await screen.findByRole('tab', { name: 'External PAC Report' }));
+      await screen.findByLabelText('PAC Report File');
+
+      const file = new File(['pac-bytes'], 'report.pdf', { type: 'application/pdf' });
+      fireEvent.change(screen.getByLabelText('PAC Report File'), { target: { files: [file] } });
+      fireEvent.change(screen.getByLabelText('Fail'), { target: { value: '5' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Upload PAC Report' }));
+
+      await waitFor(() => expect(mockConfirmJobExternalPacReportUpload).toHaveBeenCalled());
+      expect(mockConfirmJobExternalPacReportUpload.mock.calls[0][1]).toMatchObject({ summary: { fail: 5 } });
     });
 
     it('shows Remove for the owner, removes the report, and reverts to the upload form', async () => {
