@@ -60,6 +60,9 @@ const NOTHING_CHECKED: EpubReleaseChecklist = {
 
 const formatDate = (iso: string) => new Date(iso).toLocaleString();
 
+/** Still in progress server-side -- the backend hasn't reached SUCCEEDED/FAILED yet. */
+const isBuildActive = (status: string | undefined) => status === 'QUEUED' || status === 'RUNNING';
+
 function ReasonList({ title, reasons }: { title: string; reasons: EpubBlocker[] }) {
   if (reasons.length === 0) return null;
   return (
@@ -75,10 +78,13 @@ function ReasonList({ title, reasons }: { title: string; reasons: EpubBlocker[] 
 function GenerationSection({
   jobId,
   state,
+  building,
   onChanged,
 }: {
   jobId: string;
   state: EpubGenerationState;
+  /** A build is QUEUED or RUNNING right now (polled by the parent). */
+  building: boolean;
   onChanged: () => void;
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -107,16 +113,18 @@ function GenerationSection({
       <p className="text-xs text-gray-500 mb-2">
         The EPUB builds on its own once the PDF is certified. Use Generate EPUB to retry or regenerate it.
       </p>
-      {state.canGenerate
-        ? <p className="text-sm text-gray-700 mb-2">Ready to build.</p>
-        : <ReasonList title="Not ready to build:" reasons={state.blockers} />}
+      {building
+        ? <p className="text-sm text-gray-700 mb-2" data-testid="epub-generation-status">Building…</p>
+        : state.canGenerate
+          ? <p className="text-sm text-gray-700 mb-2" data-testid="epub-generation-status">Ready to build.</p>
+          : <ReasonList title="Not ready to build:" reasons={state.blockers} />}
       {blocked && (
         <div role="alert" className="mb-2">
           <ReasonList title="The build could not start:" reasons={blocked} />
         </div>
       )}
       {error && <p role="alert" className="text-sm text-red-600 mb-2">{error}</p>}
-      <Button size="sm" variant="outline" onClick={generate} disabled={!state.canGenerate || isSubmitting}>
+      <Button size="sm" variant="outline" onClick={generate} disabled={building || !state.canGenerate || isSubmitting}>
         {isSubmitting && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
         Generate EPUB
       </Button>
@@ -371,6 +379,34 @@ export function AccessibleEpubModal({ isOpen, onClose, jobId }: AccessibleEpubMo
     return () => { cancelled = true; };
   }, [isOpen, jobId, reloadKey]);
 
+  const buildActive = isBuildActive(build?.latest?.status);
+
+  // Without this, the single fetch above leaves Generation showing "Ready to
+  // build." and Generate EPUB clickable for the build's entire duration --
+  // real bug, since a build can be minutes long and nothing else here
+  // re-fetches while it runs. Re-fetches both build and generation (the
+  // generate button's own gate) every 3s while the latest build is still
+  // QUEUED or RUNNING; stops on its own once the effect re-runs with
+  // buildActive false (SUCCEEDED/FAILED), and on close/unmount via the
+  // cleanup below.
+  useEffect(() => {
+    if (!isOpen || !buildActive) return;
+    let cancelled = false;
+    const interval = setInterval(() => {
+      Promise.all([epubFromPdfService.getEpubBuild(jobId), epubFromPdfService.getEpubGeneration(jobId)])
+        .then(([b, g]) => {
+          if (cancelled) return;
+          setBuild(b);
+          setGeneration(g);
+          if (!isBuildActive(b.latest?.status)) {
+            announce(b.latest?.status === 'SUCCEEDED' ? 'The EPUB build finished successfully.' : 'The EPUB build failed.');
+          }
+        })
+        .catch(() => {});
+    }, 3000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, [isOpen, jobId, buildActive, announce]);
+
   let body: React.ReactNode;
   if (isLoading && !generation) {
     body = <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>;
@@ -379,7 +415,7 @@ export function AccessibleEpubModal({ isOpen, onClose, jobId }: AccessibleEpubMo
   } else if (generation && release) {
     body = (
       <>
-        <GenerationSection jobId={jobId} state={generation} onChanged={reload} />
+        <GenerationSection jobId={jobId} state={generation} building={buildActive} onChanged={reload} />
         {build && <BuildStatusSection build={build} />}
         {partError.build && <p role="alert" className="mb-5 text-sm text-red-600">{partError.build}</p>}
         {metadata && (

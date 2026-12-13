@@ -314,14 +314,11 @@ export function Jobs() {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap" data-testid="job-id">
                         <div className="flex items-center gap-1.5">
-                          <span
-                            className="font-mono text-xs text-gray-500"
-                            title={job.id}
-                            aria-label={`Job ID ${job.id}`}
-                          >
+                          <span className="font-mono text-xs text-gray-500" title={job.id} aria-hidden="true">
                             {job.id.slice(0, 8)}
                           </span>
-                          <CopyJobIdButton jobId={job.id} />
+                          <span className="sr-only">{`Job ID ${job.id}`}</span>
+                          <CopyJobIdButton jobId={job.id} label={`Copy job ID ${job.id.slice(0, 8)}`} />
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap" data-testid="job-type">

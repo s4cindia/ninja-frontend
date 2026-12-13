@@ -42,4 +42,11 @@ describe('CopyJobIdButton', () => {
     await waitFor(() => expect(writeTextMock).toHaveBeenCalled());
     expect(screen.getByRole('status')).toHaveTextContent('');
   });
+
+  it('uses a row-specific accessible label when given one, e.g. to disambiguate rows in a list', async () => {
+    render(<CopyJobIdButton jobId={SAMPLE_JOB_ID} label="Copy job ID test-job" />);
+    expect(screen.queryByRole('button', { name: 'Copy job ID' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy job ID test-job' }));
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith(SAMPLE_JOB_ID));
+  });
 });

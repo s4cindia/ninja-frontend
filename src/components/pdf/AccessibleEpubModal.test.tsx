@@ -2,12 +2,12 @@
  * Synthetic data only: checksum-valid synthetic ISBNs (9780306406157,
  * 9781861972712), no real titles.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AxiosError, AxiosHeaders } from 'axios';
 import { AccessibleEpubModal } from './AccessibleEpubModal';
-import { metadataState, NO_BUILDS } from './epub/testFixtures';
+import { buildState, metadataState, NO_BUILDS } from './epub/testFixtures';
 import {
   epubFromPdfService,
   getReleasedEpubDownloadUrl,
@@ -239,5 +239,90 @@ describe('AccessibleEpubModal', () => {
     await waitFor(() => expect(svc.generateEpub).toHaveBeenCalledWith('job-1'));
     await waitFor(() => expect(svc.getEpubMetadata).toHaveBeenCalledTimes(2));
     expect(screen.getByRole('status')).toHaveTextContent('The EPUB rebuild has started.');
+  });
+
+  describe('build-status polling (ninja-backend already exposes getEpubBuild)', () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('re-fetches the build and generation state every 3s while the latest build is queued or running', async () => {
+      load(generation({ canGenerate: true }), release());
+      svc.getEpubBuild.mockResolvedValue(buildState({ status: 'RUNNING' }));
+      renderModal();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(1);
+      expect(svc.getEpubGeneration).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('epub-generation-status')).toHaveTextContent('Building…');
+      expect(screen.getByRole('button', { name: 'Generate EPUB' })).toBeDisabled();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(2);
+      expect(svc.getEpubGeneration).toHaveBeenCalledTimes(2);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(3);
+    });
+
+    it('stops polling once the build finishes, re-enables Generate EPUB and announces the outcome', async () => {
+      load(generation({ canGenerate: true }), release());
+      svc.getEpubBuild
+        .mockResolvedValueOnce(buildState({ status: 'RUNNING' }))
+        .mockResolvedValueOnce(buildState({ status: 'SUCCEEDED' }));
+      renderModal();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByTestId('epub-generation-status')).toHaveTextContent('Building…');
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('epub-generation-status')).toHaveTextContent('Ready to build.');
+      expect(screen.getByRole('button', { name: 'Generate EPUB' })).not.toBeDisabled();
+      expect(screen.getByRole('status')).toHaveTextContent('The EPUB build finished successfully.');
+
+      // The build is no longer active, so a further tick does not poll again.
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(2);
+    });
+
+    it('announces a failed build and leaves Generate EPUB enabled', async () => {
+      load(generation({ canGenerate: true }), release());
+      svc.getEpubBuild
+        .mockResolvedValueOnce(buildState({ status: 'QUEUED' }))
+        .mockResolvedValueOnce(buildState({ status: 'FAILED', errorMessage: 'The PDF could not be read.' }));
+      renderModal();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+
+      expect(screen.getByRole('status')).toHaveTextContent('The EPUB build failed.');
+      expect(screen.getByTestId('epub-generation-status')).toHaveTextContent('Ready to build.');
+      expect(screen.getByRole('button', { name: 'Generate EPUB' })).not.toBeDisabled();
+    });
+
+    it('stops polling once the modal is unmounted', async () => {
+      load(generation({ canGenerate: true }), release());
+      svc.getEpubBuild.mockResolvedValue(buildState({ status: 'RUNNING' }));
+      const view = renderModal();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(1);
+
+      view.unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not poll while there is no build, or the latest build already finished', async () => {
+      load(generation({ canGenerate: true }), release());
+      svc.getEpubBuild.mockResolvedValue(NO_BUILDS);
+      renderModal();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(svc.getEpubBuild).toHaveBeenCalledTimes(1);
+    });
   });
 });

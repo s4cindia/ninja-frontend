@@ -63,19 +63,20 @@ describe('Jobs page — Job ID column', () => {
     });
   });
 
-  it('exposes the full job id via title and an accessible name', async () => {
+  it('exposes the full job id via title and screen-reader-only text, with the truncated text hidden from assistive tech', async () => {
     renderPage();
     await waitFor(() => screen.getByTestId('job-id'));
     const idCell = screen.getByTestId('job-id');
     const idSpan = idCell.querySelector('span[title]');
     expect(idSpan).toHaveAttribute('title', SAMPLE_JOB_ID);
-    expect(idSpan).toHaveAttribute('aria-label', `Job ID ${SAMPLE_JOB_ID}`);
+    expect(idSpan).toHaveAttribute('aria-hidden', 'true');
+    expect(idCell).toHaveTextContent(`Job ID ${SAMPLE_JOB_ID}`);
   });
 
-  it('copies the full job id when the copy button is clicked', async () => {
+  it('copies the full job id when the copy button is clicked, with a row-specific accessible label', async () => {
     renderPage();
     await waitFor(() => screen.getByTestId('job-id'));
-    fireEvent.click(screen.getByRole('button', { name: 'Copy job ID' }));
+    fireEvent.click(screen.getByRole('button', { name: `Copy job ID ${SAMPLE_JOB_ID.slice(0, 8)}` }));
     await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith(SAMPLE_JOB_ID));
   });
 });
