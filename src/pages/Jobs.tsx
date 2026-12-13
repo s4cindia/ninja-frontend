@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import { useJobs, useJobStats, useCancelJob, useDeleteJob } from '@/hooks/useJobs';
 import { Job } from '@/services/jobs.service';
+import { CopyJobIdButton } from '@/components/jobs';
 import { getJobTypeLabel, extractFileNameFromJob } from '@/utils/jobTypes';
 import { getStatusIcon, getStatusBadgeClass, formatRelativeTime } from '@/utils/jobHelpers';
 import {
@@ -284,6 +285,9 @@ export function Jobs() {
                       File
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Job ID
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                       Type
                     </th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
@@ -306,6 +310,15 @@ export function Jobs() {
                       <td className="px-6 py-4 whitespace-nowrap">
                         <div className="text-sm font-medium text-gray-900 truncate max-w-xs">
                           {extractFileNameFromJob(job)}
+                        </div>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap" data-testid="job-id">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono text-xs text-gray-500" title={job.id} aria-hidden="true">
+                            {job.id.slice(0, 8)}
+                          </span>
+                          <span className="sr-only">{`Job ID ${job.id}`}</span>
+                          <CopyJobIdButton jobId={job.id} label={`Copy job ID ${job.id.slice(0, 8)}`} />
                         </div>
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap" data-testid="job-type">

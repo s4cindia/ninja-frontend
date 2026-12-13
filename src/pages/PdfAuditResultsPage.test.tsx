@@ -968,6 +968,32 @@ describe('PdfAuditResultsPage', () => {
     });
   });
 
+  describe('Job ID header', () => {
+    it('shows the full job id next to the file name', async () => {
+      const mockResult = createMockAuditResult();
+      mockApi.get.mockResolvedValueOnce({ data: { data: mockResult } });
+
+      renderWithRouter('job-id-test-aaaa-bbbb');
+
+      await waitFor(() => {
+        expect(screen.getByTestId('job-id')).toHaveTextContent('job-id-test-aaaa-bbbb');
+      });
+    });
+
+    it('copies the full job id when the copy button is clicked', async () => {
+      const writeTextMock = vi.fn().mockResolvedValue(undefined);
+      Object.assign(navigator, { clipboard: { writeText: writeTextMock } });
+      const mockResult = createMockAuditResult();
+      mockApi.get.mockResolvedValueOnce({ data: { data: mockResult } });
+
+      renderWithRouter('job-id-test-cccc-dddd');
+
+      await waitFor(() => screen.getByTestId('job-id'));
+      fireEvent.click(screen.getByRole('button', { name: 'Copy job ID' }));
+      await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith('job-id-test-cccc-dddd'));
+    });
+  });
+
   describe('Auto-tag status sync', () => {
     const jobId = 'job-123';
     const auditUrl = `/pdf/job/${jobId}/audit/result`;
