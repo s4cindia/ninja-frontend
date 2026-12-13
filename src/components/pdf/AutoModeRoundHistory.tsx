@@ -15,7 +15,7 @@ import { cn } from '@/utils/cn';
 import { Badge } from '@/components/ui/Badge';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import { formatDuration } from '@/utils/duration';
-import { summarizeRound } from '@/utils/autoModeRoundSummary';
+import { summarizeRound, roundHasRegressionSplit } from '@/utils/autoModeRoundSummary';
 import { buildSparklinePath } from './autoModeSparkline';
 import type { AutoModeRound } from '@/hooks/useAutoMode';
 
@@ -73,6 +73,39 @@ function CodeBreakdownList({ label, byCode, badgeVariant }: { label: string; byC
         <Badge key={code} variant={badgeVariant} size="sm">{code} ×{count}</Badge>
       ))}
     </div>
+  );
+}
+
+/**
+ * Regressions cell -- true regressions (warning badge, same meaning as the
+ * old combined count) plus, only when this round has split data, a plain-
+ * text "(+N newly found)" suffix for newlyRevealedCount. Inline rather than
+ * a new table column, both to stay readable on narrow screens and because
+ * an older round with no split data must keep rendering exactly as before.
+ */
+function RegressionsCell({ round }: { round: AutoModeRound }) {
+  if (!roundHasRegressionSplit(round)) {
+    return round.regressions ? (
+      <Badge variant="warning" size="sm">{round.regressions}</Badge>
+    ) : (
+      <span className="text-gray-400">—</span>
+    );
+  }
+
+  const trueRegressions = round.trueRegressionCount ?? 0;
+  const newlyRevealed = round.newlyRevealedCount ?? 0;
+
+  return (
+    <span className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
+      {trueRegressions > 0 ? (
+        <Badge variant="warning" size="sm">{trueRegressions}</Badge>
+      ) : (
+        <span className="text-gray-400">0</span>
+      )}
+      {newlyRevealed > 0 && (
+        <span className="text-gray-500">(+{newlyRevealed} newly found)</span>
+      )}
+    </span>
   );
 }
 
@@ -139,11 +172,7 @@ function RoundTable({ rounds }: { rounds: AutoModeRound[] }) {
                   </span>
                 </td>
                 <td className="py-1 text-right">
-                  {r.regressions ? (
-                    <Badge variant="warning" size="sm">{r.regressions}</Badge>
-                  ) : (
-                    <span className="text-gray-400">—</span>
-                  )}
+                  <RegressionsCell round={r} />
                 </td>
                 <td className="py-1 text-right">{r.durationMs != null ? formatDuration(r.durationMs) : '—'}</td>
               </tr>
@@ -152,7 +181,14 @@ function RoundTable({ rounds }: { rounds: AutoModeRound[] }) {
                   <td id={detailId} colSpan={ROUND_TABLE_COLUMN_COUNT} className="py-2 px-2 font-sans text-gray-600">
                     <p>{summarizeRound(r, rounds[idx - 1] ?? null)}</p>
                     <CodeBreakdownList label="Resolved" byCode={r.resolvedByCode} badgeVariant="default" />
-                    <CodeBreakdownList label="Regressions" byCode={r.regressionsByCode} badgeVariant="warning" />
+                    {roundHasRegressionSplit(r) ? (
+                      <>
+                        <CodeBreakdownList label="Newly found" byCode={r.newlyRevealedByCode} badgeVariant="default" />
+                        <CodeBreakdownList label="Reappeared" byCode={r.trueRegressionsByCode} badgeVariant="warning" />
+                      </>
+                    ) : (
+                      <CodeBreakdownList label="Regressions" byCode={r.regressionsByCode} badgeVariant="warning" />
+                    )}
                   </td>
                 </tr>
               )}

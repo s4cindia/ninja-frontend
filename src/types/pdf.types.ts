@@ -139,6 +139,15 @@ export interface PdfAuditIssue {
     pageWidth?: number;
     pageHeight?: number;
   };
+  /**
+   * Set on checks that flag a best-practice gap rather than a scored
+   * accessibility failure (e.g. a text-only cross-reference with no
+   * underlying Link annotation) -- true out of Matterhorn/WCAG's own
+   * conformance requirements, so it's excluded from severity counts and
+   * shown under its own "Best practice (not scored)" label instead.
+   * Absent/false on every other issue.
+   */
+  advisory?: boolean;
 }
 
 /**

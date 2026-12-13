@@ -319,6 +319,19 @@ export interface RemediationHistoryEvent {
    * own doc comment (RemediationCycleEvent.resolvedByCode/regressionsByCode). */
   resolvedByCode?: Record<string, number> | null;
   regressionsByCode?: Record<string, number> | null;
+  /**
+   * Split of regressionCount/regressionsByCode above into issues that
+   * reappeared from an earlier round of THIS run (trueRegressionCount/
+   * trueRegressionsByCode) vs. new problems exposed once earlier fixes
+   * landed (newlyRevealedCount/newlyRevealedByCode). Only ever populated
+   * on a 'reaudit' event; null on rows recorded before this split existed
+   * -- see the backend Prisma field's own doc comment
+   * (RemediationCycleEvent.trueRegressionCount and friends).
+   */
+  trueRegressionCount?: number | null;
+  newlyRevealedCount?: number | null;
+  trueRegressionsByCode?: Record<string, number> | null;
+  newlyRevealedByCode?: Record<string, number> | null;
 }
 
 /**

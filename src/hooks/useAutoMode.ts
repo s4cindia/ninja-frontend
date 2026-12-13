@@ -167,6 +167,20 @@ export interface AutoModeRound {
    * the reaudit event predates this field. */
   resolvedByCode?: Record<string, number> | null;
   regressionsByCode?: Record<string, number> | null;
+  /**
+   * Split of regressions/regressionsByCode above into issues that reappeared
+   * from an earlier round of THIS run (trueRegressionCount/
+   * trueRegressionsByCode) vs. new problems exposed once earlier fixes
+   * landed (newlyRevealedCount/newlyRevealedByCode) -- see
+   * RemediationHistoryEvent's own doc comment. Null/undefined on a round
+   * recorded before this split existed; callers should treat that as "no
+   * split data available" rather than guessing, same convention as
+   * resolvedByCode/regressionsByCode above.
+   */
+  trueRegressionCount?: number | null;
+  newlyRevealedCount?: number | null;
+  trueRegressionsByCode?: Record<string, number> | null;
+  newlyRevealedByCode?: Record<string, number> | null;
 }
 
 /**
@@ -228,6 +242,10 @@ export function useAutoModeRoundHistory(
             durationMs: msBetween(startedAt, event.completedAt),
             resolvedByCode: event.resolvedByCode ?? null,
             regressionsByCode: event.regressionsByCode ?? null,
+            trueRegressionCount: event.trueRegressionCount ?? null,
+            newlyRevealedCount: event.newlyRevealedCount ?? null,
+            trueRegressionsByCode: event.trueRegressionsByCode ?? null,
+            newlyRevealedByCode: event.newlyRevealedByCode ?? null,
           });
           pendingApply = undefined;
         }

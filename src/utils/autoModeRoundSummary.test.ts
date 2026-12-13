@@ -78,4 +78,53 @@ describe('summarizeRound', () => {
 
     expect(summarizeRound(current, previous)).not.toContain('Net effect');
   });
+
+  describe('regression/newly-revealed split (ninja-backend #1056)', () => {
+    it('describes newly found issues instead of reappeared ones when the split is present and trueRegressionCount is 0', () => {
+      const current = round({
+        round: 1,
+        applied: 422,
+        resolved: 388,
+        regressions: 527,
+        trueRegressionCount: 0,
+        newlyRevealedCount: 527,
+        remaining: 3558,
+      });
+
+      const summary = summarizeRound(current, null);
+
+      expect(summary).toContain('422 fixes applied this round');
+      expect(summary).toContain('the re-audit confirmed 388 are now resolved');
+      expect(summary).toContain('527 newly found issues revealed by these fixes');
+      expect(summary).not.toContain('reappeared');
+    });
+
+    it('also mentions reappeared issues when the split is present and trueRegressionCount > 0', () => {
+      const current = round({
+        round: 2,
+        applied: 100,
+        resolved: 90,
+        regressions: 15,
+        trueRegressionCount: 5,
+        newlyRevealedCount: 10,
+        remaining: 500,
+      });
+
+      const summary = summarizeRound(current, null);
+
+      expect(summary).toContain('100 fixes applied this round');
+      expect(summary).toContain('the re-audit confirmed 90 are now resolved');
+      expect(summary).toContain('10 newly found issues revealed by these fixes');
+      expect(summary).toContain('5 previously-fixed issues reappeared');
+    });
+
+    it('keeps the old combined wording for a round recorded before the split existed', () => {
+      const current = round({ round: 1, applied: 50, resolved: 40, regressions: 12, remaining: 100 });
+
+      const summary = summarizeRound(current, null);
+
+      expect(summary).toContain('12 previously-fixed issues reappeared');
+      expect(summary).not.toContain('newly found');
+    });
+  });
 });

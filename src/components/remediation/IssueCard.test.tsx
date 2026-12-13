@@ -216,6 +216,19 @@ describe('IssueCard', () => {
       expect(screen.queryByText('pdfa11y')).not.toBeInTheDocument();
     });
 
+    it('shows a "Best practice (not scored)" label for an advisory issue', () => {
+      const advisoryIssue = { ...mockPdfIssue, advisory: true };
+      renderWithQuery(<IssueCard issue={advisoryIssue} />);
+
+      expect(screen.getByText('Best practice (not scored)')).toBeInTheDocument();
+    });
+
+    it('does not show the advisory label for a normal (non-advisory) issue', () => {
+      renderWithQuery(<IssueCard issue={mockPdfIssue} />);
+
+      expect(screen.queryByText('Best practice (not scored)')).not.toBeInTheDocument();
+    });
+
     it('stops event propagation when page badge is clicked', () => {
       const onClick = vi.fn();
       const onPageClick = vi.fn();

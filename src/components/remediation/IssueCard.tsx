@@ -441,6 +441,16 @@ export function IssueCard({
               {issue.severity}
             </span>
 
+            {/* Advisory issues flag a best-practice gap, not a scored
+                accessibility failure -- labeled in plain text (not color
+                alone) so it reads correctly even without the severity
+                badge's color cue. */}
+            {isPdf && (issue as PdfAuditIssue).advisory === true && (
+              <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-600">
+                Best practice (not scored)
+              </span>
+            )}
+
             {/* Provenance Badge — which engine found this (Ninja's own checks vs. the
                 external veraPDF/pdfa11y validators). Purely informational, not shown
                 at all when the backend hasn't populated `source` (older audits). */}

@@ -433,3 +433,59 @@ describe('PdfStatsCards — Matterhorn count vs AI Fixes count consistency', () 
     expect(within(matterhornSection).getByText('AI Fixes')).toBeInTheDocument();
   });
 });
+
+describe('PdfStatsCards — advisory issues excluded from severity counts (ninja-backend #1054)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('excludes an advisory issue from Total Issues and from the Others count', () => {
+    const scoredIssue = issue({ id: 'issue-scored', ruleId: 'RULE-SCORED-1' });
+    const advisoryIssue = issue({ id: 'issue-advisory', ruleId: 'SYNTH-LINK-NO-TEXT', advisory: true });
+
+    renderCoverageCard({
+      issues: [scoredIssue, advisoryIssue],
+      aiSuggestions: new Map(),
+      matterhornIssueCount: 0,
+    });
+
+    // Total Issues headline -- 1, not 2 (the advisory issue is excluded).
+    const totalLabel = screen.getByText('Total Issues');
+    expect(totalLabel.previousElementSibling).toHaveTextContent('1');
+
+    // Others count also excludes it.
+    expect(screen.getByText('Others (1)')).toBeInTheDocument();
+  });
+
+  it('shows the advisory count under a "Best practice (not scored)" label, and omits it entirely when there are no advisory issues', () => {
+    const advisoryIssue = issue({ id: 'issue-advisory', ruleId: 'SYNTH-LINK-NO-TEXT', advisory: true });
+
+    const { rerender } = renderCoverageCard({
+      issues: [advisoryIssue],
+      aiSuggestions: new Map(),
+      matterhornIssueCount: 0,
+    });
+
+    expect(screen.getByText('Best practice (not scored)')).toBeInTheDocument();
+    const label = screen.getByText('Best practice (not scored)');
+    expect(label.nextElementSibling).toHaveTextContent('1');
+
+    rerender(
+      <PdfStatsCards
+        autoTagInfo={null}
+        auditResult={{ issues: [issue({ id: 'issue-scored', ruleId: 'RULE-SCORED-1' })] } as unknown as PdfAuditResult}
+        aiSuggestions={new Map()}
+        aiStats={null}
+        matterhornIssueCount={0}
+        isAnalyzingAi={false}
+        aiProgress={null}
+        onViewAutoTagReport={vi.fn()}
+        onRetryAutoTag={vi.fn()}
+        isRetryingAutoTag={false}
+        jobId="job-1"
+      />
+    );
+
+    expect(screen.queryByText('Best practice (not scored)')).not.toBeInTheDocument();
+  });
+});

@@ -95,6 +95,10 @@ describe('useAutoModeRoundHistory', () => {
         durationMs: 5 * 60 * 1000,
         resolvedByCode: null,
         regressionsByCode: null,
+        trueRegressionCount: null,
+        newlyRevealedCount: null,
+        trueRegressionsByCode: null,
+        newlyRevealedByCode: null,
       },
     ]);
   });
@@ -117,6 +121,43 @@ describe('useAutoModeRoundHistory', () => {
 
     expect(result.current.data?.[0].resolvedByCode).toEqual({ 'MATTERHORN-13-001': 2, 'COLOR-CONTRAST': 1 });
     expect(result.current.data?.[0].regressionsByCode).toEqual({ 'SPAN-ILLEGAL-NESTING': 4 });
+  });
+
+  it('passes trueRegressionCount/newlyRevealedCount/trueRegressionsByCode/newlyRevealedByCode through from the reaudit event when present (ninja-backend #1056)', async () => {
+    mockService.getRemediationHistory.mockResolvedValue([
+      run(1, [
+        event({ action: 'apply_fixes', source: 'auto_loop', appliedCount: 5, failedCount: 0 }),
+        event({
+          action: 'reaudit', source: 'auto_loop', resolvedCount: 3, remainingCount: 0, regressionCount: 4, resolutionRate: 100,
+          trueRegressionCount: 1,
+          newlyRevealedCount: 3,
+          trueRegressionsByCode: { 'SYNTH-LINK-NO-TEXT': 1 },
+          newlyRevealedByCode: { 'SYNTH-TABLE-MISSING-SUMMARY': 3 },
+        }),
+      ]),
+    ]);
+
+    const { result } = renderRoundHistory({ enabled: true, isRunning: false, completedRounds: 1 }, 'job-1');
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data?.[0].trueRegressionCount).toBe(1);
+    expect(result.current.data?.[0].newlyRevealedCount).toBe(3);
+    expect(result.current.data?.[0].trueRegressionsByCode).toEqual({ 'SYNTH-LINK-NO-TEXT': 1 });
+    expect(result.current.data?.[0].newlyRevealedByCode).toEqual({ 'SYNTH-TABLE-MISSING-SUMMARY': 3 });
+  });
+
+  it('treats a missing trueRegressionCount/newlyRevealedCount as null, not 0 (older rounds recorded before the split existed)', async () => {
+    mockService.getRemediationHistory.mockResolvedValue([
+      run(1, [event({ action: 'reaudit', source: 'auto_loop', remainingCount: 40, regressionCount: 5 })]),
+    ]);
+
+    const { result } = renderRoundHistory({ enabled: true, isRunning: false, completedRounds: 1 }, 'job-1');
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data?.[0].trueRegressionCount).toBeNull();
+    expect(result.current.data?.[0].newlyRevealedCount).toBeNull();
   });
 
   it('falls back to the reaudit\'s own startedAt for round duration when no apply_fixes event was logged', async () => {
