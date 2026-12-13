@@ -222,6 +222,17 @@ export function PdfStatsCards({
 
   const issues = useMemo(() => auditResult.issues ?? [], [auditResult.issues]);
 
+  // Advisory issues (e.g. a text-only cross-reference with no Link
+  // annotation) flag a best-practice gap, not a scored accessibility
+  // failure -- excluded from the severity-based Total/Others counts below,
+  // but still counted toward AI suggestion coverage (derived, further
+  // down), since they can still get AI guidance/fixes like any other issue.
+  const advisoryCount = useMemo(
+    () => issues.filter((i) => i.advisory === true).length,
+    [issues]
+  );
+  const scoredIssueCount = issues.length - advisoryCount;
+
   const derived = useMemo(() => {
     // auditResult and aiSuggestions are fetched independently (separate
     // polls/effects in PdfAuditResultsPage) — during an actively-running
@@ -254,7 +265,7 @@ export function PdfStatsCards({
     const cnt = (arr: AiAnalysis[], pred: (s: AiAnalysis) => boolean) => arr.filter(pred).length;
 
     return {
-      othersCount: issues.length - matterhornIssueCount,
+      othersCount: scoredIssueCount - matterhornIssueCount,
       aiTotal: sugs.length,
       aiFixes: fixes(sugs),
       aiGuidance: guidance(sugs),
@@ -273,7 +284,7 @@ export function PdfStatsCards({
       claudeFixes: fixes(claudeSugs),
       claudeGuidance: guidance(claudeSugs),
     };
-  }, [issues, aiSuggestions, matterhornIssueCount]);
+  }, [issues, aiSuggestions, matterhornIssueCount, scoredIssueCount]);
 
   // Download the Word export through the authenticated api client so the bearer
   // token / interceptors apply (a plain <a href> would 401 in token-auth setups).
@@ -428,9 +439,12 @@ export function PdfStatsCards({
 
   const issuesSummary = (
     <>
-      <SummaryMetric n={issues.length} label="Total" className="font-bold text-gray-900" />
+      <SummaryMetric n={scoredIssueCount} label="Total" className="font-bold text-gray-900" />
       <SummaryMetric n={matterhornIssueCount} label="Matterhorn" className="text-red-700" />
       <SummaryMetric n={derived.othersCount} label="Others" />
+      {advisoryCount > 0 && (
+        <SummaryMetric n={advisoryCount} label="Best practice (not scored)" className="text-gray-500" />
+      )}
       {derived.aiTotal > 0 && (
         <SummaryMetric n={derived.aiTotal} label="AI suggestions" className="text-purple-700" />
       )}
@@ -440,7 +454,7 @@ export function PdfStatsCards({
   const issuesDetail = (
     <>
       <div className="flex items-baseline gap-2">
-        <span className="text-2xl font-bold text-gray-900 tabular-nums">{issues.length}</span>
+        <span className="text-2xl font-bold text-gray-900 tabular-nums">{scoredIssueCount}</span>
         {autoTagInfo?.postRemediationStatus === 'complete' && autoTagInfo.postRemediationAudit ? (
           <InfoTooltip
             content={`${issues.length} = ${autoTagInfo.postRemediationAudit.remaining} still open + ${autoTagInfo.postRemediationAudit.regressions} regressed in the last re-audit round.`}
@@ -478,6 +492,13 @@ export function PdfStatsCards({
           )}
         </div>
       </div>
+
+      {advisoryCount > 0 && (
+        <div className="flex items-baseline justify-between text-xs text-gray-500">
+          <span>Best practice (not scored)</span>
+          <span className="font-mono font-semibold">{advisoryCount}</span>
+        </div>
+      )}
 
       {autoTagInfo?.postRemediationStatus === 'complete' && autoTagInfo.postRemediationAudit && (
         <div className="bg-green-50 rounded-md px-3 py-2 text-xs text-green-800 space-y-1">

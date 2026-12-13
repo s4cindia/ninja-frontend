@@ -254,6 +254,74 @@ describe('AutoModeRoundHistory', () => {
     expect(screen.queryByText('Regressions:')).not.toBeInTheDocument();
   });
 
+  describe('regression/newly-revealed split (ninja-backend #1056)', () => {
+    it('shows the true-regression count plus a "(+N newly found)" suffix in the table cell when split data is present', () => {
+      render(
+        <AutoModeRoundHistory
+          rounds={[
+            round({ round: 1, regressions: 527, trueRegressionCount: 0, newlyRevealedCount: 527 }),
+          ]}
+        />
+      );
+
+      expect(screen.getByText('0')).toBeInTheDocument();
+      expect(screen.getByText('(+527 newly found)')).toBeInTheDocument();
+    });
+
+    it('shows a warning badge for true regressions alongside the newly-found suffix when both are non-zero', () => {
+      render(
+        <AutoModeRoundHistory
+          rounds={[
+            round({ round: 1, regressions: 15, trueRegressionCount: 5, newlyRevealedCount: 10 }),
+          ]}
+        />
+      );
+
+      expect(screen.getByText('5')).toBeInTheDocument();
+      expect(screen.getByText('(+10 newly found)')).toBeInTheDocument();
+    });
+
+    it('shows "Newly found" and "Reappeared" chips (not "Regressions") when a round is expanded with split by-code data', () => {
+      render(
+        <AutoModeRoundHistory
+          rounds={[
+            round({
+              round: 1,
+              trueRegressionCount: 5,
+              newlyRevealedCount: 10,
+              newlyRevealedByCode: { 'SYNTH-TABLE-MISSING-SUMMARY': 10 },
+              trueRegressionsByCode: { 'SYNTH-LINK-NO-TEXT': 5 },
+            }),
+          ]}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /1/ }));
+
+      expect(screen.getByText('Newly found:')).toBeInTheDocument();
+      expect(screen.getByText('SYNTH-TABLE-MISSING-SUMMARY ×10')).toBeInTheDocument();
+      expect(screen.getByText('Reappeared:')).toBeInTheDocument();
+      expect(screen.getByText('SYNTH-LINK-NO-TEXT ×5')).toBeInTheDocument();
+      expect(screen.queryByText('Regressions:')).not.toBeInTheDocument();
+    });
+
+    it('still shows the old "Regressions" chip label for a round with no split data', () => {
+      render(
+        <AutoModeRoundHistory
+          rounds={[
+            round({ round: 1, regressionsByCode: { 'SYNTH-LINK-NO-TEXT': 3 } }),
+          ]}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /1/ }));
+
+      expect(screen.getByText('Regressions:')).toBeInTheDocument();
+      expect(screen.queryByText('Newly found:')).not.toBeInTheDocument();
+      expect(screen.queryByText('Reappeared:')).not.toBeInTheDocument();
+    });
+  });
+
   it('regression: an invalid/corrupted stored value falls back to table view instead of crashing', () => {
     localStorage.setItem(STORAGE_KEY, 'not-a-real-view');
 
