@@ -4,7 +4,7 @@ import type { HandoffNote } from '@/types/pdf-remediation.types';
 
 function buildNote(overrides?: Partial<HandoffNote>): HandoffNote {
   return {
-    fileName: 'T1.pdf',
+    fileName: 'sample-a.pdf',
     generatedAt: '2026-11-17T12:00:00.000Z',
     score: 97,
     totalRemaining: 1,

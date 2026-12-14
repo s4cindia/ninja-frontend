@@ -192,14 +192,14 @@ describe('DocumentUploader upload progress', () => {
       />
     );
 
-    await selectFileAndStartUpload(pdfFile('T4.pdf', 12 * 1024 * 1024));
+    await selectFileAndStartUpload(pdfFile('sample-b.pdf', 12 * 1024 * 1024));
 
     expect(await screen.findByText('Audit Complete')).toBeInTheDocument();
     // The file name must still be shown once the audit has finished, not
     // just during the uploading/queued/processing states (#368 fixed only
     // those; the Complete branch is rendered separately and never read
     // selectedFile at all).
-    expect(screen.getByText('T4.pdf')).toBeInTheDocument();
+    expect(screen.getByText('sample-b.pdf')).toBeInTheDocument();
     // The Timing table's own Total row (PdfJobProgressPanel got this in
     // #369, but the Complete branch builds its own separate table that
     // never got it). Asserting the duration cell is real, computed content
@@ -231,7 +231,7 @@ describe('DocumentUploader upload progress', () => {
       />
     );
 
-    await selectFileAndStartUpload(pdfFile('T4.pdf', 12 * 1024 * 1024));
+    await selectFileAndStartUpload(pdfFile('sample-b.pdf', 12 * 1024 * 1024));
 
     await waitFor(() => expect(onJobCreated).toHaveBeenCalledWith('job-456'));
     expect(onJobCreated).toHaveBeenCalledTimes(1);
