@@ -47,7 +47,9 @@ function TrendArrow({ current, previous }: { current: number | null; previous: n
   if (current == null || previous == null) return null;
   if (current < previous) return <span className="text-green-600" aria-label="decreased from previous round">↓</span>;
   if (current > previous) return <span className="text-red-600" aria-label="increased from previous round">↑</span>;
-  return <span className="text-gray-400" aria-label="unchanged from previous round">→</span>;
+  // gray-600, not gray-400 -- gray-400 on white is ~2.5:1, well under the
+  // 4.5:1 WCAG AA minimum for text (D-21).
+  return <span className="text-gray-600" aria-label="unchanged from previous round">→</span>;
 }
 
 const ROUND_TABLE_COLUMN_COUNT = 6;
@@ -88,7 +90,8 @@ function RegressionsCell({ round }: { round: AutoModeRound }) {
     return round.regressions ? (
       <Badge variant="warning" size="sm">{round.regressions}</Badge>
     ) : (
-      <span className="text-gray-400">—</span>
+      // gray-600, not gray-400 -- see TrendArrow's own note (D-21).
+      <span className="text-gray-600">—</span>
     );
   }
 
@@ -100,7 +103,7 @@ function RegressionsCell({ round }: { round: AutoModeRound }) {
       {trueRegressions > 0 ? (
         <Badge variant="warning" size="sm">{trueRegressions}</Badge>
       ) : (
-        <span className="text-gray-400">0</span>
+        <span className="text-gray-600">0</span>
       )}
       {newlyRevealed > 0 && (
         <span className="text-gray-500">(+{newlyRevealed} newly found)</span>

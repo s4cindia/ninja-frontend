@@ -4,10 +4,24 @@ import { PdfStatsCards, type AutoTagInfo } from './PdfStatsCards';
 import { isMatterhornIssue } from '@/utils/matterhorn';
 import type { PdfAuditResult, PdfAuditIssue } from '@/types/pdf.types';
 import type { AiAnalysis } from '@/components/remediation/IssueCard';
+import type { AutoModeRound } from '@/hooks/useAutoMode';
 
 const mockAuditResult = { issues: [] } as unknown as PdfAuditResult;
 
-function renderCard(autoTagInfo: AutoTagInfo | null) {
+function round(overrides: Partial<AutoModeRound> & { round: number }): AutoModeRound {
+  return {
+    applied: null,
+    failed: null,
+    resolved: null,
+    remaining: null,
+    regressions: null,
+    resolutionRate: null,
+    completedAt: null,
+    ...overrides,
+  };
+}
+
+function renderCard(autoTagInfo: AutoTagInfo | null, rounds?: AutoModeRound[]) {
   return render(
     <PdfStatsCards
       autoTagInfo={autoTagInfo}
@@ -21,6 +35,7 @@ function renderCard(autoTagInfo: AutoTagInfo | null) {
       onRetryAutoTag={vi.fn()}
       isRetryingAutoTag={false}
       jobId="job-1"
+      rounds={rounds}
     />
   );
 }
@@ -238,6 +253,56 @@ describe('PdfStatsCards — post-fix validation resolution rate', () => {
 
     fireEvent.click(screen.getByText('20', { selector: 'strong' }));
     expect(screen.getByText(/fixed in an earlier round but reappeared/)).toBeInTheDocument();
+  });
+
+  describe('cumulative across rounds (D-21)', () => {
+    it('sums resolved/regressions across every round instead of showing only the last round', () => {
+      renderCard(
+        {
+          status: 'complete',
+          postRemediationStatus: 'complete',
+          // Last round alone: 30 resolved, 756 remaining, 5 regressions.
+          postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 30, remaining: 756, regressions: 5, resolutionRate: 3.8 },
+        },
+        [
+          round({ round: 1, resolved: 20, remaining: 786, regressions: 3 }),
+          round({ round: 2, resolved: 30, remaining: 756, regressions: 5 }),
+        ]
+      );
+
+      // resolved: 20 + 30 = 50; regressions: 3 + 5 = 8; remaining: last round's 756 (not summed).
+      fireEvent.click(screen.getByText('50', { selector: 'strong' }));
+      expect(screen.getByText('756', { selector: 'strong' })).toBeInTheDocument();
+      expect(screen.getByText('8', { selector: 'strong' })).toBeInTheDocument();
+      // resolutionRate recomputed from the cumulative totals: 50 / (50 + 756) ≈ 6%, not the last round's 3.8%.
+      expect(screen.getByText('Post-fix validation · 6% resolved')).toBeInTheDocument();
+    });
+
+    it('falls back to the single-round snapshot untouched when no round history is passed (e.g. a manual remediation pass)', () => {
+      renderCard({
+        status: 'complete',
+        postRemediationStatus: 'complete',
+        postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 50, remaining: 756, regressions: 20, resolutionRate: 6.44 },
+      });
+
+      expect(screen.getByText('Post-fix validation · 6% resolved')).toBeInTheDocument();
+      expect(screen.getByText('50', { selector: 'strong' })).toBeInTheDocument();
+      expect(screen.getByText('756', { selector: 'strong' })).toBeInTheDocument();
+      expect(screen.getByText('20', { selector: 'strong' })).toBeInTheDocument();
+    });
+
+    it('falls back to the single-round snapshot when rounds is an empty array', () => {
+      renderCard(
+        {
+          status: 'complete',
+          postRemediationStatus: 'complete',
+          postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 12, remaining: 1092, regressions: 0, resolutionRate: 1.0869565217391304 },
+        },
+        []
+      );
+
+      expect(screen.getByText('Post-fix validation · 1% resolved')).toBeInTheDocument();
+    });
   });
 
   it('explains the Total Issues count as remaining + regressions once post-fix validation has run', () => {

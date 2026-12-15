@@ -101,6 +101,22 @@ describe('AutoModeRoundHistory', () => {
     expect(dashes.length).toBeGreaterThan(0);
   });
 
+  it('regression (D-21): does not use gray-400 for the regressions dash or the unchanged trend arrow -- ~2.5:1 on white, well under the 4.5:1 WCAG AA minimum for text', () => {
+    render(
+      <AutoModeRoundHistory
+        rounds={[
+          round({ round: 1, applied: 5, resolved: 3, remaining: 20, regressions: 0, durationMs: 60_000 }),
+          round({ round: 2, applied: 4, resolved: 2, remaining: 20, regressions: 3, durationMs: 60_000 }),
+        ]}
+      />
+    );
+
+    // Only the round-1 regressions cell is a dash here (applied/resolved/
+    // duration are all non-null, round 2's regressions is a badge not a dash).
+    expect(screen.getByText('—')).not.toHaveClass('text-gray-400');
+    expect(screen.getByLabelText('unchanged from previous round')).not.toHaveClass('text-gray-400');
+  });
+
   it('renders "—" for null applied/resolved/remaining values instead of blank cells', () => {
     render(<AutoModeRoundHistory rounds={[round({ round: 1 })]} />);
 

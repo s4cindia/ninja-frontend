@@ -9,6 +9,7 @@ import { isMatterhornIssue } from '@/utils/matterhorn';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import type { PdfAuditResult } from '@/types/pdf.types';
 import type { AiAnalysis } from '@/components/remediation/IssueCard';
+import type { AutoModeRound } from '@/hooks/useAutoMode';
 
 // ─── localStorage persistence ─────────────────────────────────────────────────
 
@@ -115,6 +116,15 @@ export interface PdfStatsCardsProps {
   onRetryAutoTag: () => void;
   isRetryingAutoTag: boolean;
   jobId: string;
+  /**
+   * Auto Mode's round-by-round history (same data AutoModeRoundHistory
+   * shows) -- when present, the post-fix validation line below sums
+   * resolved/regressions across every round instead of just the last one,
+   * since postRemediationAudit itself is only ever a single-round snapshot.
+   * Omit (or pass []) to keep the single-round numbers as-is, e.g. for a
+   * manual (non-Auto-Mode) remediation pass that has no round history.
+   */
+  rounds?: AutoModeRound[];
 }
 
 // ─── Card shell ───────────────────────────────────────────────────────────────
@@ -210,6 +220,7 @@ export function PdfStatsCards({
   onRetryAutoTag,
   isRetryingAutoTag,
   jobId,
+  rounds = [],
 }: PdfStatsCardsProps) {
   const [expanded, setExpanded] = useState<CardState>(() => readStorage());
 
@@ -451,6 +462,28 @@ export function PdfStatsCards({
     </>
   );
 
+  // postRemediationAudit is only ever a single round's snapshot -- when
+  // Auto Mode's round history is available, sum resolved/regressions across
+  // every round instead, so "Post-fix validation" reflects the whole run
+  // rather than whichever round happened to finish last (D-21). remaining
+  // is NOT summed -- it's already a running total, not a per-round delta.
+  // Falls back to the single-round numbers untouched when there's no round
+  // history (e.g. a manual, non-Auto-Mode remediation pass).
+  const postFixValidation = useMemo(() => {
+    const audit = autoTagInfo?.postRemediationAudit;
+    if (!audit) return null;
+    if (rounds.length === 0) {
+      return { resolved: audit.resolved, remaining: audit.remaining, regressions: audit.regressions, resolutionRate: audit.resolutionRate };
+    }
+    const resolved = rounds.reduce((sum, r) => sum + (r.resolved ?? 0), 0);
+    const regressions = rounds.reduce((sum, r) => sum + (r.regressions ?? 0), 0);
+    const remaining = rounds[rounds.length - 1].remaining ?? audit.remaining;
+    const resolutionRate = resolved + remaining > 0
+      ? (resolved / (resolved + remaining)) * 100
+      : audit.resolutionRate;
+    return { resolved, remaining, regressions, resolutionRate };
+  }, [autoTagInfo?.postRemediationAudit, rounds]);
+
   const issuesDetail = (
     <>
       <div className="flex items-baseline gap-2">
@@ -500,21 +533,27 @@ export function PdfStatsCards({
         </div>
       )}
 
-      {autoTagInfo?.postRemediationStatus === 'complete' && autoTagInfo.postRemediationAudit && (
+      {autoTagInfo?.postRemediationStatus === 'complete' && postFixValidation && (
         <div className="bg-green-50 rounded-md px-3 py-2 text-xs text-green-800 space-y-1">
           <div className="flex items-center gap-2 font-medium">
             <CheckCircle className="h-3.5 w-3.5 flex-shrink-0" />
-            Post-fix validation · {Math.round(autoTagInfo.postRemediationAudit.resolutionRate)}% resolved
+            Post-fix validation · {Math.round(postFixValidation.resolutionRate)}% resolved
           </div>
           <div className="flex gap-3 pl-5 text-green-700">
-            <InfoTooltip content="Issues the re-audit independently confirmed are now actually fixed, out of everything that was open going into this round.">
-              <span className="underline decoration-dotted"><strong>{autoTagInfo.postRemediationAudit.resolved}</strong> resolved</span>
+            <InfoTooltip content={rounds.length > 0
+              ? 'Issues the re-audits independently confirmed are now actually fixed, summed across every round of this run, out of everything resolved or still open.'
+              : 'Issues the re-audit independently confirmed are now actually fixed, out of everything that was open going into this round.'}
+            >
+              <span className="underline decoration-dotted"><strong>{postFixValidation.resolved}</strong> resolved</span>
             </InfoTooltip>
-            <span><strong>{autoTagInfo.postRemediationAudit.remaining}</strong> remaining</span>
-            {autoTagInfo.postRemediationAudit.regressions > 0 && (
-              <InfoTooltip content="Issues that were fixed in an earlier round but reappeared in this round's re-audit.">
+            <span><strong>{postFixValidation.remaining}</strong> remaining</span>
+            {postFixValidation.regressions > 0 && (
+              <InfoTooltip content={rounds.length > 0
+                ? 'Issues that were fixed in an earlier round but reappeared in a later one, summed across every round of this run.'
+                : 'Issues that were fixed in an earlier round but reappeared in this round\'s re-audit.'}
+              >
                 <span className="text-amber-700 underline decoration-dotted">
-                  <strong>{autoTagInfo.postRemediationAudit.regressions}</strong> regressions
+                  <strong>{postFixValidation.regressions}</strong> regressions
                 </span>
               </InfoTooltip>
             )}
