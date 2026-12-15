@@ -1998,6 +1998,7 @@ export const PdfAuditResultsPage: React.FC = () => {
         onRetryAutoTag={handleRetryAutoTag}
         isRetryingAutoTag={isRetryingAutoTag}
         jobId={jobId!}
+        rounds={autoModeRoundHistoryQuery.data ?? []}
       />
 
       {autoModeStatusQuery.data && autoModeStatusQuery.data.autoStatus !== null && (
@@ -2185,6 +2186,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                 <button
                   type="button"
                   title="Figure Alt-Text Review — see and correct alt text Auto Mode already applied"
+                  aria-label="Figure alt-text review"
                   onClick={() => setShowFiguresReview(true)}
                   className="p-1.5 rounded transition-colors text-gray-500 hover:text-gray-800 hover:bg-gray-100"
                 >

@@ -12,7 +12,7 @@
  * everything else is a pure function of props.
  */
 
-import { Fragment, useRef } from 'react';
+import { Fragment } from 'react';
 import { CheckCircle, Circle, CircleDashed, Loader2 } from 'lucide-react';
 import { cn } from '@/utils/cn';
 import { formatDuration } from '@/utils/duration';
@@ -22,11 +22,18 @@ import type { Phase, PhaseStatus } from '@/utils/pdfPhaseStepper';
 interface PdfPhaseStepperProps {
   phases: Phase[];
   /**
-   * Pipeline's own start anchor -- the same timestamp the caller already
-   * passes as auditResult.createdAt/jobData.createdAt into derivePhases.
-   * Drives a live "Total: Xm Ys" indicator after the last phase, ticking
-   * until the last phase in `phases` reports done, then freezing. Omit to
-   * hide the indicator entirely (nothing to anchor from yet).
+   * Whether to show a "Total: Xm Ys" indicator at all -- the same timestamp
+   * the caller already passes as auditResult.createdAt/jobData.createdAt
+   * into derivePhases, used here only as an on/off switch (omit to hide the
+   * indicator entirely, nothing to anchor from yet). The number itself is
+   * the sum of each phase's OWN time (a done phase's durationMs, plus the
+   * in-progress phase's live elapsed time when it has a liveSince anchor)
+   * -- never wall-clock time since the pipeline started (D-21: previously
+   * ticked from this timestamp, which kept counting through an idle gap
+   * between phases, e.g. Remediation converged 30 minutes ago but
+   * Compliance's manual ACR/PAC step was only just clicked). An idle gap
+   * contributes nothing, so Total always equals the sum of the per-phase
+   * times actually shown below.
    */
   pipelineStartedAt?: string | null;
 }
@@ -55,54 +62,28 @@ const LABEL_COLOR: Record<PhaseStatus, string> = {
 };
 
 export function PdfPhaseStepper({ phases, pipelineStartedAt }: PdfPhaseStepperProps) {
-  const isPipelineComplete = phases.length > 0 && phases[phases.length - 1].status === 'done';
-  const hasLiveAnchor = phases.some(p => p.liveSince) || (!!pipelineStartedAt && !isPipelineComplete);
+  const hasLiveAnchor = phases.some(p => p.status === 'in-progress' && !!p.liveSince);
   const now = useLiveTick(hasLiveAnchor);
 
-  // There's no backend timestamp for "the last phase finished" (e.g.
-  // Compliance's own ACR/PAC generation times aren't tracked) -- this
-  // captures the moment the frontend first OBSERVES the incomplete ->
-  // complete transition and freezes there (accurate to within one poll
-  // interval), the same kind of approximation every other timing signal in
-  // this component already makes.
-  //
-  // CodeRabbit finding, confirmed real: a mount where the pipeline is
-  // ALREADY complete on the very first render (e.g. opening an
-  // already-finished job) must NOT capture Date.now() as the freeze time --
-  // that would silently count however long ago it actually finished as
-  // part of the total. hasSeenIncompleteRef tracks whether THIS component
-  // instance ever actually observed the pipeline running, so a freeze
-  // timestamp is only ever captured from a transition we genuinely saw.
-  // Resets whenever pipelineStartedAt itself changes (this component is
-  // reused across job/batch navigations without unmounting), so a stale
-  // freeze -- or a stale "never saw it running" -- from a previous job
-  // can't leak into a new one.
-  const completedAtRef = useRef<number | null>(null);
-  const hasSeenIncompleteRef = useRef(!isPipelineComplete);
-  const prevStartRef = useRef(pipelineStartedAt);
-  if (prevStartRef.current !== pipelineStartedAt) {
-    prevStartRef.current = pipelineStartedAt;
-    completedAtRef.current = null;
-    hasSeenIncompleteRef.current = !isPipelineComplete;
-  } else if (isPipelineComplete) {
-    if (hasSeenIncompleteRef.current && completedAtRef.current === null) {
-      completedAtRef.current = Date.now();
+  // Total = the sum of each phase's own displayed time, never wall-clock
+  // time since the pipeline started. A phase sitting in `not-started`
+  // (queued) or `action-needed` (waiting on the operator's next click)
+  // contributes nothing, and neither does an `in-progress` phase with no
+  // liveSince anchor to tick from (nothing to count rather than a guess) --
+  // so an idle gap between phases never inflates the total, and it always
+  // equals the sum of the per-phase times actually shown below (D-21).
+  // Unlike the old wall-clock-anchored design, this needs no "mounted on an
+  // already-finished pipeline" guard: it is a pure function of durationMs/
+  // liveSince, never Date.now()-at-mount, so there is nothing to backdate.
+  const totalElapsedMs = phases.reduce((sum, p) => {
+    if (p.status === 'done' && p.durationMs != null) return sum + p.durationMs;
+    if (p.status === 'in-progress' && p.liveSince) {
+      return sum + Math.max(0, now - new Date(p.liveSince).getTime());
     }
-  } else {
-    hasSeenIncompleteRef.current = true;
-    completedAtRef.current = null;
-  }
-  // Nothing trustworthy to show when the pipeline was already complete the
-  // first time this instance observed it -- hide the total rather than
-  // guess, matching how the rest of this component omits a timing label it
-  // has no real data for.
-  const hasTrustworthyTotal = !isPipelineComplete || completedAtRef.current !== null;
-
-  const pipelineElapsedMs = pipelineStartedAt && hasTrustworthyTotal
-    ? (completedAtRef.current ?? now) - new Date(pipelineStartedAt).getTime()
-    : undefined;
-  const totalLabel = pipelineElapsedMs != null && pipelineElapsedMs >= 0
-    ? formatDuration(pipelineElapsedMs)
+    return sum;
+  }, 0);
+  const totalLabel = pipelineStartedAt && (totalElapsedMs > 0 || hasLiveAnchor)
+    ? formatDuration(totalElapsedMs)
     : undefined;
 
   return (

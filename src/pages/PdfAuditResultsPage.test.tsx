@@ -682,6 +682,19 @@ describe('PdfAuditResultsPage', () => {
         expect(screen.getByTestId('issue-card-4')).toBeInTheDocument();
       });
     });
+
+    it('regression (D-21): gives the Figures panel toggle an accessible name, not just a title tooltip', async () => {
+      const mockResult = createMockAuditResult();
+      mockApi.get.mockResolvedValueOnce({ data: { data: mockResult } });
+
+      renderWithRouter();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('matterhorn-summary')).toBeInTheDocument();
+      });
+
+      expect(screen.getByRole('button', { name: 'Figure alt-text review' })).toBeInTheDocument();
+    });
   });
 
   describe('Issue Filtering', () => {

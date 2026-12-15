@@ -114,21 +114,50 @@ describe('PdfPhaseStepper', () => {
       expect(screen.queryByTestId('pdf-phase-stepper-total')).not.toBeInTheDocument();
     });
 
-    it('regression (CodeRabbit): hides the total when the pipeline is ALREADY complete on the very first render, rather than guessing from Date.now() -- opening an already-finished job must not silently count however long ago it actually finished', () => {
+    it('shows the accurate sum of completed-phase durations immediately, even mounting straight onto an already-finished pipeline -- no wall-clock guessing needed (D-21: Total is a pure function of durationMs/liveSince, never Date.now()-at-mount, so unlike the old pipelineStartedAt-anchored design there is nothing to backdate)', () => {
       vi.useFakeTimers();
-      vi.setSystemTime(new Date('2026-10-01T15:00:00.000Z')); // hours after pipelineStartedAt
-      const allDone = FIVE_PHASES.map(p => ({ ...p, status: 'done' as const }));
+      vi.setSystemTime(new Date('2026-10-01T15:00:00.000Z')); // hours after pipelineStartedAt/the phases' own timestamps
+      const allDone: Phase[] = [
+        phase({ id: 'audit', label: 'Audit', status: 'done', durationMs: 60_000 }),
+        phase({ id: 'ai-analysis', label: 'AI Analysis', status: 'done', durationMs: 90_000 }),
+        phase({ id: 'remediation', label: 'Remediation', status: 'done', durationMs: 30_000 }),
+        phase({ id: 'verification', label: 'Verification', status: 'done' }),
+        phase({ id: 'compliance', label: 'Compliance', status: 'done' }),
+      ];
 
       render(<PdfPhaseStepper phases={allDone} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
 
-      expect(screen.queryByTestId('pdf-phase-stepper-total')).not.toBeInTheDocument();
+      // 60s + 90s + 30s = 3m 0s -- Verification/Compliance have no
+      // durationMs recorded, so they contribute nothing.
+      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 3m 0s');
     });
 
-    it('ticks live while the last phase in the array is not done', () => {
+    it('does not count an in-progress phase with no liveSince anchor -- nothing to tick from, so it contributes 0 rather than guessing', () => {
+      const phases: Phase[] = [
+        phase({ id: 'audit', label: 'Audit', status: 'done', durationMs: 60_000 }),
+        phase({ id: 'ai-analysis', label: 'AI Analysis', status: 'in-progress' }), // no liveSince
+        phase({ id: 'remediation', label: 'Remediation', status: 'not-started' }),
+        phase({ id: 'verification', label: 'Verification', status: 'not-started' }),
+        phase({ id: 'compliance', label: 'Compliance', status: 'not-started' }),
+      ];
+
+      render(<PdfPhaseStepper phases={phases} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
+
+      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 1m 0s');
+    });
+
+    it('ticks live while the in-progress phase has a liveSince anchor', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-10-01T12:00:00.000Z'));
+      const running: Phase[] = [
+        phase({ id: 'audit', label: 'Audit', status: 'done' }),
+        phase({ id: 'ai-analysis', label: 'AI Analysis', status: 'done' }),
+        phase({ id: 'remediation', label: 'Remediation', status: 'in-progress', liveSince: '2026-10-01T12:00:00.000Z' }),
+        phase({ id: 'verification', label: 'Verification', status: 'not-started' }),
+        phase({ id: 'compliance', label: 'Compliance', status: 'not-started' }),
+      ];
 
-      render(<PdfPhaseStepper phases={FIVE_PHASES} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
+      render(<PdfPhaseStepper phases={running} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
       expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 0s');
 
       act(() => {
@@ -138,51 +167,68 @@ describe('PdfPhaseStepper', () => {
       expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 1m 30s');
     });
 
-    it('freezes once the last phase becomes done and does not resume ticking afterward', () => {
+    it('regression (D-21): never counts an idle gap between phases toward the total -- phase 1 done (2 min), 30 idle minutes with nothing running, then phase 2 running for 1 min -> Total shows 3 min, not 33', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-10-01T12:00:00.000Z'));
 
-      const { rerender } = render(<PdfPhaseStepper phases={FIVE_PHASES} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
+      const afterPhase1: Phase[] = [
+        phase({ id: 'audit', label: 'Audit', status: 'done', durationMs: 2 * 60_000 }),
+        phase({ id: 'ai-analysis', label: 'AI Analysis', status: 'not-started' }),
+        phase({ id: 'remediation', label: 'Remediation', status: 'not-started' }),
+        phase({ id: 'verification', label: 'Verification', status: 'not-started' }),
+        phase({ id: 'compliance', label: 'Compliance', status: 'not-started' }),
+      ];
+      const { rerender } = render(<PdfPhaseStepper phases={afterPhase1} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
+      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 2m 0s');
 
+      // 30 idle minutes pass with nothing in-progress.
       act(() => {
-        vi.advanceTimersByTime(90_000);
+        vi.advanceTimersByTime(30 * 60_000);
       });
-      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 1m 30s');
+      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 2m 0s');
 
-      const allDone = FIVE_PHASES.map(p => ({ ...p, status: 'done' as const }));
-      rerender(<PdfPhaseStepper phases={allDone} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
-      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 1m 30s');
+      // Phase 2 (AI Analysis) starts running now, anchored to the current
+      // (post-idle-gap) time.
+      const phase2Running = afterPhase1.map(p => p.id === 'ai-analysis'
+        ? { ...p, status: 'in-progress' as const, liveSince: new Date().toISOString() }
+        : p
+      );
+      rerender(<PdfPhaseStepper phases={phase2Running} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
 
       act(() => {
         vi.advanceTimersByTime(60_000);
       });
-      // Still 1m 30s -- frozen, not 2m 30s.
-      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 1m 30s');
+      // 2m (phase 1) + 1m (phase 2 so far) = 3m -- the 30 idle minutes
+      // in between never entered the sum.
+      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 3m 0s');
     });
 
-    it('follows whichever phase is actually last in the array, not a hardcoded Compliance check -- the PDF Batch item view only passes 3 phases', () => {
+    it('sums correctly regardless of how many phases are passed, and freezes a live phase at its own recorded duration once done -- the PDF Batch item view only passes 3 phases', () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-10-01T12:00:00.000Z'));
       const threePhases: Phase[] = [
         phase({ id: 'audit', label: 'Audit', status: 'done', durationMs: 60_000 }),
         phase({ id: 'ai-analysis', label: 'AI Analysis', status: 'done', durationMs: 120_000 }),
-        phase({ id: 'remediation', label: 'Remediation', status: 'in-progress', detail: 'Round 1' }),
+        phase({ id: 'remediation', label: 'Remediation', status: 'in-progress', detail: 'Round 1', liveSince: '2026-10-01T12:00:00.000Z' }),
       ];
 
       const { rerender } = render(<PdfPhaseStepper phases={threePhases} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
+      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 3m 0s');
+
       act(() => {
         vi.advanceTimersByTime(30_000);
       });
-      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 30s');
+      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 3m 30s');
 
-      const allDone = threePhases.map(p => ({ ...p, status: 'done' as const }));
+      // Remediation finishes, recorded at the same 30s it was live-ticking.
+      const allDone = threePhases.map(p => p.id === 'remediation' ? { ...p, status: 'done' as const, liveSince: undefined, durationMs: 30_000 } : p);
       rerender(<PdfPhaseStepper phases={allDone} pipelineStartedAt="2026-10-01T12:00:00.000Z" />);
       act(() => {
         vi.advanceTimersByTime(60_000);
       });
-      // Froze at Remediation's own completion, not stuck waiting for a
-      // Verification/Compliance phase that was never passed in.
-      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 30s');
+      // Still 3m 30s -- frozen at Remediation's own recorded duration, not
+      // still ticking an extra minute past its completion.
+      expect(screen.getByTestId('pdf-phase-stepper-total')).toHaveTextContent('Total: 3m 30s');
     });
   });
 });
