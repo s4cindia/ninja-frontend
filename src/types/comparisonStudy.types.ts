@@ -1,3 +1,5 @@
+import type { PacCategoryCount } from './pacCategories';
+
 export type ComparisonTrialContentType = 'text-dominant' | 'table-heavy' | 'figure-heavy' | 'mixed';
 
 /** Status values actually set by the backend — 'ninja_complete' and 'reported' are schema-aspirational, no code path sets them. */
@@ -143,6 +145,14 @@ export interface ExternalPacReport {
   untested: number | null;
   humanRequired: number | null;
   notApplicable: number | null;
+  /**
+   * PAC 2026's own 11-category Passed/Warned/Failed breakdown (R02-F04) --
+   * proposed, not yet persisted by the backend, so null for every record
+   * today including ones uploaded through the new category form until that
+   * ships. pass/fail above are still populated (computed from these
+   * categories client-side at upload time) so existing readers keep working.
+   */
+  categories?: PacCategoryCount[] | null;
   uploadedById: string;
   createdAt: string;
   /** Presigned GET, generated fresh on every fetch of this report — link to it directly, no extra request needed. */
@@ -156,6 +166,10 @@ export interface ExternalPacReportSummary {
   untested?: number;
   humanRequired?: number;
   notApplicable?: number;
+  /** New PAC-shaped category breakdown (R02-F04); pass/fail above are still
+   * sent too, computed from these categories, for a backend that doesn't
+   * store categories yet. */
+  categories?: PacCategoryCount[];
 }
 
 export interface TrialReport {

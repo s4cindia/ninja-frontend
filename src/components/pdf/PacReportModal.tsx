@@ -41,6 +41,8 @@ import type {
   JobExternalPacReportSummary,
 } from '../../services/pac-report.service';
 import { SourceBadge } from '../audit';
+import { PacCategoryEntryGrid, PacCategoryBreakdown } from '../shared/PacCategoryForm';
+import { sumPacCategoryFailed, sumPacCategoryPassed, emptyPacCategoryDraft, parsePacCategoryDraft } from '../../types/pacCategories';
 
 // ─── Status helpers ───────────────────────────────────────────────────────────
 
@@ -277,17 +279,6 @@ function Axes4LiveCheckPanel({
 // here — losing an unsaved draft on tab switch is normal form behavior, not
 // data loss of a completed action.
 
-const EXTERNAL_PAC_SUMMARY_FIELDS: { key: keyof JobExternalPacReportSummary; label: string; required?: boolean }[] = [
-  { key: 'pass', label: 'Pass' },
-  // Required: a missing Fail count here is exactly what certification's own
-  // PAC_FAIL_COUNT_MISSING check blocks on later -- catching it at upload
-  // time, when the report is in hand, is a clearer place to fix it.
-  { key: 'fail', label: 'Fail', required: true },
-  { key: 'untested', label: 'Untested' },
-  { key: 'humanRequired', label: 'Human Required' },
-  { key: 'notApplicable', label: 'Not Applicable' },
-];
-
 function ExternalPacReportPanel({
   report,
   isLoading,
@@ -312,11 +303,8 @@ function ExternalPacReportPanel({
   onRefreshDownload: () => Promise<string | null>;
 }) {
   const [file, setFile] = useState<File | null>(null);
-  const [counts, setCounts] = useState<Record<keyof JobExternalPacReportSummary, string>>({
-    pass: '', fail: '', untested: '', humanRequired: '', notApplicable: '',
-  });
+  const [draft, setDraft] = useState(emptyPacCategoryDraft);
   const [formError, setFormError] = useState<string | null>(null);
-  const [failFieldError, setFailFieldError] = useState<string | null>(null);
   const [isRefreshingDownload, setIsRefreshingDownload] = useState(false);
 
   const handleDownloadClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -333,33 +321,24 @@ function ExternalPacReportPanel({
 
   const handleUpload = () => {
     setFormError(null);
-    setFailFieldError(null);
     if (!file) {
       setFormError('Choose a PAC report file first.');
       return;
     }
 
-    const failRaw = counts.fail.trim();
-    const failCount = Number(failRaw);
-    if (!failRaw || !Number.isInteger(failCount) || failCount < 0) {
-      setFailFieldError(
-        !failRaw ? 'Enter the Fail count shown in the PAC report.' : 'Fail must be a whole number of 0 or more.'
-      );
+    const parsed = parsePacCategoryDraft(draft);
+    if ('error' in parsed) {
+      setFormError(parsed.error);
       return;
     }
 
-    const summary: JobExternalPacReportSummary = { fail: failCount };
-    for (const { key, label } of EXTERNAL_PAC_SUMMARY_FIELDS) {
-      if (key === 'fail') continue;
-      const raw = counts[key].trim();
-      if (!raw) continue;
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 0) {
-        setFormError(`${label} must be a whole number of 0 or more.`);
-        return;
-      }
-      summary[key] = n;
-    }
+    const summary: JobExternalPacReportSummary = {
+      categories: parsed.categories,
+      // Computed from the category rows, not hand-typed -- the only number
+      // certification's PAC_FAIL_COUNT_MISSING check reads.
+      fail: sumPacCategoryFailed(parsed.categories),
+      pass: sumPacCategoryPassed(parsed.categories),
+    };
     onUpload(file, summary);
   };
 
@@ -375,20 +354,26 @@ function ExternalPacReportPanel({
     return (
       <div>
         <p className="text-xs text-gray-400 mb-4">{report.originalFileName}</p>
-        <div className="grid grid-cols-5 gap-3 mb-4">
-          {[
-            { label: 'Pass', value: report.pass },
-            { label: 'Fail', value: report.fail },
-            { label: 'Untested', value: report.untested },
-            { label: 'Human Required', value: report.humanRequired },
-            { label: 'Not Applicable', value: report.notApplicable },
-          ].map((c) => (
-            <div key={c.label} className="text-center">
-              <p className="text-lg font-bold tabular-nums text-gray-800">{c.value ?? '--'}</p>
-              <p className="text-xs text-gray-400 mt-1">{c.label}</p>
-            </div>
-          ))}
-        </div>
+        {report.categories && report.categories.length > 0 ? (
+          <PacCategoryBreakdown categories={report.categories} />
+        ) : (
+          // Old flat record, uploaded before the category breakdown existed
+          // -- still readable, just display-only.
+          <div className="grid grid-cols-5 gap-3 mb-4">
+            {[
+              { label: 'Pass', value: report.pass },
+              { label: 'Fail', value: report.fail },
+              { label: 'Untested', value: report.untested },
+              { label: 'Human Required', value: report.humanRequired },
+              { label: 'Not Applicable', value: report.notApplicable },
+            ].map((c) => (
+              <div key={c.label} className="text-center">
+                <p className="text-lg font-bold tabular-nums text-gray-800">{c.value ?? '--'}</p>
+                <p className="text-xs text-gray-400 mt-1">{c.label}</p>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-4">
           <a
             href={report.downloadUrl}
@@ -419,48 +404,22 @@ function ExternalPacReportPanel({
   return (
     <div>
       <p className="text-xs text-gray-400 mb-4">
-        Upload the real PAC-tool export for this document and enter its summary counts — there's no automated parser, so these are hand-entered.
+        Upload the real PAC-tool export for this document and enter its per-category counts — there's no automated parser, so these are hand-entered.
       </p>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-4">
-        <div className="col-span-2 sm:col-span-3">
-          <label htmlFor="job-external-pac-report-file" className="block text-xs font-medium text-gray-600 mb-1">PAC Report File</label>
-          <input
-            id="job-external-pac-report-file"
-            type="file"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm text-gray-600 file:mr-3 file:py-1 file:px-2 file:rounded file:border file:border-gray-300 file:text-xs file:bg-white hover:file:bg-gray-50"
-          />
-        </div>
-        {EXTERNAL_PAC_SUMMARY_FIELDS.map(({ key, label, required }) => (
-          <div key={key}>
-            <label htmlFor={`job-external-pac-report-${key}`} className="block text-xs font-medium text-gray-600 mb-1">
-              {label}
-            </label>
-            <input
-              id={`job-external-pac-report-${key}`}
-              type="number"
-              min={0}
-              step={1}
-              value={counts[key]}
-              onChange={(e) => {
-                setCounts((prev) => ({ ...prev, [key]: e.target.value }));
-                if (key === 'fail') setFailFieldError(null);
-              }}
-              aria-required={required || undefined}
-              aria-invalid={(key === 'fail' && !!failFieldError) || undefined}
-              aria-describedby={key === 'fail' && failFieldError ? 'job-external-pac-report-fail-error' : undefined}
-              className={`w-full px-3 py-2 text-sm border rounded focus:outline-none focus:ring-2 focus:ring-primary-500 ${
-                key === 'fail' && failFieldError ? 'border-red-500' : 'border-gray-300'
-              }`}
-            />
-            {key === 'fail' && failFieldError && (
-              <p id="job-external-pac-report-fail-error" role="alert" className="mt-1 text-xs text-red-600">
-                {failFieldError}
-              </p>
-            )}
-          </div>
-        ))}
+      <div className="mb-4">
+        <label htmlFor="job-external-pac-report-file" className="block text-xs font-medium text-gray-600 mb-1">PAC Report File</label>
+        <input
+          id="job-external-pac-report-file"
+          type="file"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          className="block w-full text-sm text-gray-600 file:mr-3 file:py-1 file:px-2 file:rounded file:border file:border-gray-300 file:text-xs file:bg-white hover:file:bg-gray-50"
+        />
       </div>
+      <PacCategoryEntryGrid
+        idPrefix="job-external-pac-report"
+        draft={draft}
+        onChange={(key, field, value) => setDraft((prev) => ({ ...prev, [key]: { ...prev[key], [field]: value } }))}
+      />
       {(formError || uploadError) && <p className="text-sm text-red-600 mb-3">{formError || uploadError}</p>}
       <Button
         variant="outline"
