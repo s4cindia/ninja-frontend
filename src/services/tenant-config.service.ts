@@ -91,6 +91,20 @@ export interface AiRemediationConfig {
   linkTextMode: 'guidance-only' | 'disabled' | 'apply-to-pdf';
   bookmarkMode: 'guidance-only' | 'disabled' | 'apply-to-pdf';
   /**
+   * Tenant-wide default for auto-detecting printed web addresses (plain
+   * text like "https://example.com" or "www.example.com") and turning them
+   * into real link annotations. Off (false) by default.
+   */
+  linkAutoUri: boolean;
+  /**
+   * Tenant-wide default for moving a link annotation so it sits on top of
+   * its own visible link text, instead of wherever the PDF producer
+   * originally placed it (sometimes offset from or covering unrelated
+   * text) -- fixes mis-clickable links without changing the link text
+   * itself. Off (false) by default.
+   */
+  linkAutoPlacement: boolean;
+  /**
    * Tenant-wide default for "Full Auto Mode" (ninja-backend#823) -- when
    * true, a newly uploaded PDF job with no upload-time override
    * auto-starts the existing Auto Mode loop itself once its initial audit
@@ -282,7 +296,7 @@ class TenantConfigService {
       // Matches the backend's own DEFAULT_AI_REMEDIATION_CONFIG for these
       // five fields, so a 403 (non-admin) or network failure still renders
       // something sensible rather than leaving the section blank.
-      return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true };
+      return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', linkAutoUri: false, linkAutoPlacement: false, fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true };
     }
   }
 

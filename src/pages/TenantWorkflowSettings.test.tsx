@@ -64,7 +64,7 @@ function mockAxes4Config(overrides?: Partial<Axes4Config>): Axes4Config {
 }
 
 function mockAiRemediationConfig(overrides?: Partial<AiRemediationConfig>): AiRemediationConfig {
-  return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true, ...overrides };
+  return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', linkAutoUri: false, linkAutoPlacement: false, fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true, ...overrides };
 }
 
 function mockComplianceConfig(overrides?: Partial<ComplianceConfig>): ComplianceConfig {
@@ -222,6 +222,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         colorContrastMode: 'apply-to-pdf',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'apply-to-pdf',
+        linkAutoUri: false,
+        linkAutoPlacement: false,
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: false,
         fullQCDefault: false,
@@ -242,6 +244,57 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     expect(saveButton).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText('Link text'), { target: { value: 'disabled' } });
+    expect(saveButton).not.toBeDisabled();
+  });
+
+  it.each([
+    ['Auto-detect web addresses as links', 'linkAutoUri', false],
+    ['Auto-place link annotations', 'linkAutoPlacement', false],
+  ] as const)('is read-only (disabled) for a non-admin, reflecting the loaded "%s" default', async (name, field, loaded) => {
+    setCurrentUser({ role: 'OPERATOR' });
+    mockService.getAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ [field]: !loaded }));
+
+    render(<TenantWorkflowSettings />);
+
+    const checkbox = await screen.findByRole('checkbox', { name }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(!loaded);
+    expect(checkbox).toBeDisabled();
+  });
+
+  it('is editable for an ADMIN, and saves both link toggles together with the other AI remediation fields', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    mockService.updateAiRemediationConfig.mockResolvedValue(
+      mockAiRemediationConfig({ linkAutoUri: true, linkAutoPlacement: true }),
+    );
+
+    render(<TenantWorkflowSettings />);
+
+    const autoUri = await screen.findByRole('checkbox', { name: 'Auto-detect web addresses as links' }) as HTMLInputElement;
+    const autoPlacement = screen.getByRole('checkbox', { name: 'Auto-place link annotations' }) as HTMLInputElement;
+    expect(autoUri.checked).toBe(false);
+    expect(autoPlacement.checked).toBe(false);
+
+    fireEvent.click(autoUri);
+    fireEvent.click(autoPlacement);
+    fireEvent.click(screen.getByRole('button', { name: /Save PDF AI Remediation Settings/ }));
+
+    await waitFor(() => {
+      expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith(expect.objectContaining({
+        linkAutoUri: true,
+        linkAutoPlacement: true,
+      }));
+    });
+  });
+
+  it('enables the Save button when only a link toggle differs from the saved value', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+
+    render(<TenantWorkflowSettings />);
+
+    const saveButton = await screen.findByRole('button', { name: /Save PDF AI Remediation Settings/ });
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Auto-place link annotations' }));
     expect(saveButton).not.toBeDisabled();
   });
 
@@ -292,6 +345,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
+        linkAutoUri: false,
+        linkAutoPlacement: false,
         fullAutoModeDefault: true,
         autoEscalateOnStallDefault: false,
         fullQCDefault: false,
@@ -344,6 +399,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
+        linkAutoUri: false,
+        linkAutoPlacement: false,
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: true,
         fullQCDefault: false,
@@ -396,6 +453,8 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
+        linkAutoUri: false,
+        linkAutoPlacement: false,
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: false,
         fullQCDefault: true,
