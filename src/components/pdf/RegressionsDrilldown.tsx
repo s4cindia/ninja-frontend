@@ -7,15 +7,21 @@
  *  1. The full comparison a manual reaudit (Re-run Audit button, or
  *     VerifyManualFixesCard's Upload Fixed PDF) already returns in its own
  *     response -- no backend change needed, PdfAuditResultsPage was just
- *     throwing it away. Only trusted while its own metrics still match the
- *     latest remediation-history event -- once they diverge, something
- *     else (another round, another manual action) has happened since and
- *     this snapshot is stale.
- *  2. regressionDetailsJson on that latest event, once the backend ships
- *     it (proposed shape, not live yet).
+ *     throwing it away. Only trusted while nothing newer has completed
+ *     since it was captured -- once a later reaudit (manual or Auto Mode)
+ *     lands, this snapshot is stale even if its aggregate counts happen to
+ *     coincide with the newer one's.
+ *  2. regressionDetailsJson on the latest event, once the backend ships it
+ *     (proposed shape, not live yet) -- only when there's at most one round
+ *     in scope (see rounds below), since a single event can't represent a
+ *     multi-round aggregate.
  *  3. The per-code tallies (regressionsByCode/trueRegressionsByCode/
- *     newlyRevealedByCode) already in remediation history, as a fallback
- *     when neither of the above is available.
+ *     newlyRevealedByCode), as a fallback when neither of the above is
+ *     available -- aggregated across every one of the current run's Auto
+ *     Mode rounds when there are any, matching the scope PdfStatsCards
+ *     itself sums into the displayed count (otherwise this would silently
+ *     show only the latest round's regressions under a count that includes
+ *     every round's).
  */
 import { useMemo } from 'react';
 import { XCircle, AlertTriangle } from 'lucide-react';
@@ -25,6 +31,7 @@ import { Button } from '@/components/ui/Button';
 import { IssueRow } from './ReauditComparison';
 import { CodeBreakdownList } from './AutoModeRoundHistory';
 import { flattenEvents } from '@/utils/pdfPhaseStepper';
+import type { AutoModeRound } from '@/hooks/useAutoMode';
 import type { RemediationHistoryRun, ReauditComparisonResult, RegressionDetailItem } from '@/types/pdf-remediation.types';
 
 function latestCompletedReaudit(runs: RemediationHistoryRun[]) {
@@ -32,6 +39,19 @@ function latestCompletedReaudit(runs: RemediationHistoryRun[]) {
     .filter(e => e.action === 'reaudit' && e.status === 'completed')
     .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
     .pop();
+}
+
+function mergeByCode(records: (Record<string, number> | null | undefined)[]): Record<string, number> | null {
+  const merged: Record<string, number> = {};
+  let any = false;
+  for (const record of records) {
+    if (!record) continue;
+    any = true;
+    for (const [code, count] of Object.entries(record)) {
+      merged[code] = (merged[code] ?? 0) + count;
+    }
+  }
+  return any ? merged : null;
 }
 
 function DetailItemRow({ item }: { item: RegressionDetailItem }) {
@@ -66,23 +86,54 @@ export interface RegressionsDrilldownProps {
   remediationHistory: RemediationHistoryRun[];
   /** See this file's own doc comment, priority #1. */
   manualReauditDetail: ReauditComparisonResult | null;
+  /** When manualReauditDetail was captured (ISO timestamp), used to tell a
+   * still-current snapshot apart from a stale one -- see manualDetailIsFresh
+   * below. Required whenever manualReauditDetail is non-null. */
+  manualReauditDetailCapturedAt?: string | null;
+  /** The current run's Auto Mode rounds, same prop/scope PdfStatsCards sums
+   * into the displayed count (empty for a manual-only job). See this file's
+   * own doc comment, priority #3. */
+  rounds?: AutoModeRound[];
 }
 
-export function RegressionsDrilldown({ isOpen, onClose, remediationHistory, manualReauditDetail }: RegressionsDrilldownProps) {
+export function RegressionsDrilldown({
+  isOpen,
+  onClose,
+  remediationHistory,
+  manualReauditDetail,
+  manualReauditDetailCapturedAt,
+  rounds = [],
+}: RegressionsDrilldownProps) {
   const latestEvent = useMemo(() => latestCompletedReaudit(remediationHistory), [remediationHistory]);
 
   // No latestEvent at all (history not yet loaded, or this job predates
-  // history logging) isn't evidence of staleness -- only an actual
-  // disagreement with a known later event is. Without this, a perfectly
-  // fresh manual response would be discarded whenever history simply
-  // hasn't caught up yet.
-  const manualDetailIsFresh = !!manualReauditDetail && (!latestEvent
-    || (manualReauditDetail.metrics.regressionCount === (latestEvent.regressionCount ?? 0)
-      && manualReauditDetail.metrics.resolvedCount === (latestEvent.resolvedCount ?? 0)
-      && manualReauditDetail.metrics.remainingCount === (latestEvent.remainingCount ?? 0)));
+  // history logging) isn't evidence of staleness -- only a reaudit that
+  // completed AFTER this snapshot was captured is. Comparing timestamps
+  // (rather than aggregate counts) catches the case where a later round
+  // happens to produce the same resolved/remaining/regression totals but
+  // different actual issues -- equal totals don't mean the same issues.
+  const manualDetailIsFresh = !!manualReauditDetail && (!latestEvent?.completedAt
+    || !manualReauditDetailCapturedAt
+    || manualReauditDetailCapturedAt.localeCompare(latestEvent.completedAt) >= 0);
 
-  const details = latestEvent?.regressionDetailsJson;
-  const hasSplit = latestEvent?.trueRegressionsByCode != null || latestEvent?.newlyRevealedByCode != null;
+  // A single event's regressionDetailsJson can only represent one round --
+  // once there's more than one round in scope, fall through to the
+  // aggregated tallies below instead of showing just the latest round's
+  // itemized detail under a count that covers every round.
+  const details = rounds.length <= 1 ? latestEvent?.regressionDetailsJson : undefined;
+
+  const aggregatedByCode = rounds.length > 0
+    ? {
+        regressionsByCode: mergeByCode(rounds.map(r => r.regressionsByCode)),
+        trueRegressionsByCode: mergeByCode(rounds.map(r => r.trueRegressionsByCode)),
+        newlyRevealedByCode: mergeByCode(rounds.map(r => r.newlyRevealedByCode)),
+      }
+    : {
+        regressionsByCode: latestEvent?.regressionsByCode ?? null,
+        trueRegressionsByCode: latestEvent?.trueRegressionsByCode ?? null,
+        newlyRevealedByCode: latestEvent?.newlyRevealedByCode ?? null,
+      };
+  const hasSplit = aggregatedByCode.trueRegressionsByCode != null || aggregatedByCode.newlyRevealedByCode != null;
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -118,11 +169,11 @@ export function RegressionsDrilldown({ isOpen, onClose, remediationHistory, manu
               </p>
               {hasSplit ? (
                 <>
-                  <CodeBreakdownList label="Newly found" byCode={latestEvent.newlyRevealedByCode} badgeVariant="default" />
-                  <CodeBreakdownList label="Reappeared" byCode={latestEvent.trueRegressionsByCode} badgeVariant="warning" />
+                  <CodeBreakdownList label="Newly found" byCode={aggregatedByCode.newlyRevealedByCode} badgeVariant="default" />
+                  <CodeBreakdownList label="Reappeared" byCode={aggregatedByCode.trueRegressionsByCode} badgeVariant="warning" />
                 </>
               ) : (
-                <CodeBreakdownList label="Regressions" byCode={latestEvent.regressionsByCode} badgeVariant="warning" />
+                <CodeBreakdownList label="Regressions" byCode={aggregatedByCode.regressionsByCode} badgeVariant="warning" />
               )}
             </div>
           ) : (

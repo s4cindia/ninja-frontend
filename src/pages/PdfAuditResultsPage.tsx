@@ -578,6 +578,11 @@ export const PdfAuditResultsPage: React.FC = () => {
   // drill-down (R02-F01) uses it when it's still fresh (see
   // RegressionsDrilldown's own doc comment).
   const [manualReauditDetail, setManualReauditDetail] = useState<ReauditComparisonResult | null>(null);
+  // When manualReauditDetail above was captured -- lets the drill-down tell
+  // a still-current snapshot apart from one a later reaudit has superseded,
+  // without relying on aggregate counts happening to differ (see
+  // RegressionsDrilldown's own doc comment).
+  const [manualReauditDetailCapturedAt, setManualReauditDetailCapturedAt] = useState<string | null>(null);
   const [showPacReport, setShowPacReport] = useState(false);
   const [showAcrobatReport, setShowAcrobatReport] = useState(false);
   const [showCertification, setShowCertification] = useState(false);
@@ -1379,7 +1384,10 @@ export const PdfAuditResultsPage: React.FC = () => {
   const handleManualFixReaudited = useCallback(async (result: ReauditComparisonResult) => {
     // Same guard as handleReRunAuditForCurrentJob's own capture -- only
     // trust a real comparison, not a minimal/legacy success payload.
-    if (result?.comparison) setManualReauditDetail(result);
+    if (result?.comparison) {
+      setManualReauditDetail(result);
+      setManualReauditDetailCapturedAt(new Date().toISOString());
+    }
     await fetchAuditResult();
     bumpHistoryRefreshTrigger();
     if (!jobId) return;
@@ -1452,7 +1460,10 @@ export const PdfAuditResultsPage: React.FC = () => {
       // Guards against a response that isn't actually a full comparison
       // (e.g. a legacy/minimal success payload) -- RegressionsDrilldown
       // expects a real comparison.regressions array once it trusts this.
-      if (result?.comparison) setManualReauditDetail(result);
+      if (result?.comparison) {
+        setManualReauditDetail(result);
+        setManualReauditDetailCapturedAt(new Date().toISOString());
+      }
       toast.success('Audit re-run complete');
       await fetchAuditResult();
       await fetchJobFlags();
@@ -2015,6 +2026,7 @@ export const PdfAuditResultsPage: React.FC = () => {
         rounds={autoModeRoundHistoryQuery.data ?? []}
         remediationHistory={remediationHistoryQuery.data ?? []}
         manualReauditDetail={manualReauditDetail}
+        manualReauditDetailCapturedAt={manualReauditDetailCapturedAt}
       />
 
       {autoModeStatusQuery.data && autoModeStatusQuery.data.autoStatus !== null && (

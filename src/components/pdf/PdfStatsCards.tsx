@@ -141,6 +141,8 @@ export interface PdfStatsCardsProps {
    * when it's trusted.
    */
   manualReauditDetail?: ReauditComparisonResult | null;
+  /** When manualReauditDetail was captured (ISO timestamp) -- required whenever manualReauditDetail is non-null, see RegressionsDrilldown. */
+  manualReauditDetailCapturedAt?: string | null;
 }
 
 // ─── Card shell ───────────────────────────────────────────────────────────────
@@ -239,6 +241,7 @@ export function PdfStatsCards({
   rounds = [],
   remediationHistory = [],
   manualReauditDetail = null,
+  manualReauditDetailCapturedAt = null,
 }: PdfStatsCardsProps) {
   const [expanded, setExpanded] = useState<CardState>(() => readStorage());
   const [isRegressionsModalOpen, setIsRegressionsModalOpen] = useState(false);
@@ -758,6 +761,8 @@ export function PdfStatsCards({
       onClose={() => setIsRegressionsModalOpen(false)}
       remediationHistory={remediationHistory}
       manualReauditDetail={manualReauditDetail}
+      manualReauditDetailCapturedAt={manualReauditDetailCapturedAt}
+      rounds={rounds}
     />
     </>
   );

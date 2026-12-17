@@ -2,6 +2,20 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { RegressionsDrilldown } from './RegressionsDrilldown';
 import type { RemediationHistoryRun, ReauditComparisonResult, Issue } from '@/types/pdf-remediation.types';
+import type { AutoModeRound } from '@/hooks/useAutoMode';
+
+function autoModeRound(overrides: Partial<AutoModeRound> & { round: number }): AutoModeRound {
+  return {
+    applied: null,
+    failed: null,
+    resolved: null,
+    remaining: null,
+    regressions: null,
+    resolutionRate: null,
+    completedAt: null,
+    ...overrides,
+  };
+}
 
 function issue(overrides: Partial<Issue> & { code: string }): Issue {
   return {
@@ -60,6 +74,8 @@ function manualDetail(overrides: Partial<ReauditComparisonResult['metrics']>, re
 function renderDrilldown(opts: {
   remediationHistory?: RemediationHistoryRun[];
   manualReauditDetail?: ReauditComparisonResult | null;
+  manualReauditDetailCapturedAt?: string | null;
+  rounds?: AutoModeRound[];
   isOpen?: boolean;
 }) {
   return render(
@@ -68,6 +84,8 @@ function renderDrilldown(opts: {
       onClose={vi.fn()}
       remediationHistory={opts.remediationHistory ?? []}
       manualReauditDetail={opts.manualReauditDetail ?? null}
+      manualReauditDetailCapturedAt={opts.manualReauditDetailCapturedAt ?? null}
+      rounds={opts.rounds ?? []}
     />
   );
 }
@@ -84,14 +102,18 @@ describe('RegressionsDrilldown', () => {
   });
 
   describe('priority 1: a fresh manual reaudit response', () => {
-    it('renders the full issue list (code, severity, message, page) when its metrics match the latest history event', () => {
-      const history = [reauditEvent({})];
+    it('renders the full issue list (code, severity, message, page) when captured at or after the latest history event', () => {
+      const history = [reauditEvent({})]; // completedAt: 2026-08-26T00:05:00.000Z
       const detail = manualDetail(
         { regressionCount: 20, resolvedCount: 50, remainingCount: 756 },
         [issue({ code: 'PDF-ALT-001', severity: 'serious', message: 'Alt text missing again', page: 4, location: 'page 4' })],
       );
 
-      renderDrilldown({ remediationHistory: history, manualReauditDetail: detail });
+      renderDrilldown({
+        remediationHistory: history,
+        manualReauditDetail: detail,
+        manualReauditDetailCapturedAt: '2026-08-26T00:05:00.000Z',
+      });
 
       const dialog = screen.getByRole('dialog');
       expect(within(dialog).getByText('PDF-ALT-001')).toBeInTheDocument();
@@ -111,16 +133,20 @@ describe('RegressionsDrilldown', () => {
       expect(screen.getByText('Brand new job, no history logged yet')).toBeInTheDocument();
     });
 
-    it('falls back to the byCode tallies once the manual snapshot is stale (its metrics no longer match the latest event)', () => {
-      const history = [reauditEvent({ regressionCount: 20, regressionsByCode: { 'PDF-ALT-001': 20 } })];
-      // Stale: this manual detail's own regressionCount (5) no longer matches the latest event's (20) --
-      // something else happened (another round) since this snapshot was captured.
+    it('falls back to the byCode tallies once the manual snapshot is stale (captured before the latest event completed), even when its aggregate counts happen to match', () => {
+      const history = [reauditEvent({ regressionCount: 20, regressionsByCode: { 'PDF-ALT-001': 20 } })]; // completedAt: 2026-08-26T00:05:00.000Z
+      // Same aggregate counts as the latest event -- equal totals alone must not be read as "fresh":
+      // a later round could produce the same totals from entirely different issues.
       const detail = manualDetail(
-        { regressionCount: 5, resolvedCount: 50, remainingCount: 756 },
+        { regressionCount: 20, resolvedCount: 50, remainingCount: 756 },
         [issue({ code: 'PDF-STALE-001' })],
       );
 
-      renderDrilldown({ remediationHistory: history, manualReauditDetail: detail });
+      renderDrilldown({
+        remediationHistory: history,
+        manualReauditDetail: detail,
+        manualReauditDetailCapturedAt: '2026-08-25T00:00:00.000Z', // captured before the latest event completed
+      });
 
       const dialog = screen.getByRole('dialog');
       expect(within(dialog).queryByText('PDF-STALE-001')).not.toBeInTheDocument();
@@ -206,6 +232,58 @@ describe('RegressionsDrilldown', () => {
 
       const dialog = screen.getByRole('dialog');
       expect(within(dialog).getByText('PDF-ALT-001 ×20')).toBeInTheDocument();
+    });
+
+    it('aggregates tallies across every round in the current run, matching the scope PdfStatsCards sums into the displayed count -- not just the latest round', () => {
+      // Two rounds of the current Auto Mode run: round 1 had regressions that
+      // round 2's own event alone doesn't carry. The displayed count is the
+      // sum of both (PdfStatsCards), so the drill-down must show both too.
+      const history = [reauditEvent({ regressionsByCode: { 'PDF-HEAD-001': 2 } })];
+      const rounds = [
+        autoModeRound({ round: 1, regressionsByCode: { 'PDF-ALT-001': 5 } }),
+        autoModeRound({ round: 2, regressionsByCode: { 'PDF-HEAD-001': 2 } }),
+      ];
+
+      renderDrilldown({ remediationHistory: history, rounds });
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('PDF-ALT-001 ×5')).toBeInTheDocument();
+      expect(within(dialog).getByText('PDF-HEAD-001 ×2')).toBeInTheDocument();
+    });
+
+    it('merges a code that appears in more than one round into a single summed count', () => {
+      const history = [reauditEvent({ regressionsByCode: { 'PDF-ALT-001': 3 } })];
+      const rounds = [
+        autoModeRound({ round: 1, regressionsByCode: { 'PDF-ALT-001': 5 } }),
+        autoModeRound({ round: 2, regressionsByCode: { 'PDF-ALT-001': 3 } }),
+      ];
+
+      renderDrilldown({ remediationHistory: history, rounds });
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('PDF-ALT-001 ×8')).toBeInTheDocument();
+    });
+
+    it('falls through to the aggregated tallies instead of a single round\'s itemized regressionDetailsJson once more than one round is in scope', () => {
+      const history = [reauditEvent({
+        regressionsByCode: { 'PDF-ALT-001': 2 },
+        regressionDetailsJson: {
+          regressions: [{ code: 'PDF-ALT-001', message: 'm', kind: 'newly_revealed' }],
+          totalRegressions: 1,
+          truncated: false,
+        },
+      })];
+      const rounds = [
+        autoModeRound({ round: 1, regressionsByCode: { 'PDF-HEAD-001': 4 } }),
+        autoModeRound({ round: 2, regressionsByCode: { 'PDF-ALT-001': 2 } }),
+      ];
+
+      renderDrilldown({ remediationHistory: history, rounds });
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText(/page-level detail isn't available/i)).toBeInTheDocument();
+      expect(within(dialog).getByText('PDF-HEAD-001 ×4')).toBeInTheDocument();
+      expect(within(dialog).getByText('PDF-ALT-001 ×2')).toBeInTheDocument();
     });
   });
 
