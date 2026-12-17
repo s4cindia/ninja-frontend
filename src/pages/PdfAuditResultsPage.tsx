@@ -583,6 +583,16 @@ export const PdfAuditResultsPage: React.FC = () => {
   // without relying on aggregate counts happening to differ (see
   // RegressionsDrilldown's own doc comment).
   const [manualReauditDetailCapturedAt, setManualReauditDetailCapturedAt] = useState<string | null>(null);
+  // This page instance is reused across job navigations (no key={jobId} on
+  // the route) -- without this, a manual reaudit captured for the
+  // previously-viewed job would keep being shown (and could even pass
+  // RegressionsDrilldown's freshness check) after navigating to a
+  // different job whose own history simply doesn't happen to have a later
+  // completedAt.
+  useEffect(() => {
+    setManualReauditDetail(null);
+    setManualReauditDetailCapturedAt(null);
+  }, [jobId]);
   const [showPacReport, setShowPacReport] = useState(false);
   const [showAcrobatReport, setShowAcrobatReport] = useState(false);
   const [showCertification, setShowCertification] = useState(false);
@@ -1383,8 +1393,11 @@ export const PdfAuditResultsPage: React.FC = () => {
   // of re-auditing the current stored file).
   const handleManualFixReaudited = useCallback(async (result: ReauditComparisonResult) => {
     // Same guard as handleReRunAuditForCurrentJob's own capture -- only
-    // trust a real comparison, not a minimal/legacy success payload.
-    if (result?.comparison) {
+    // trust a real comparison, not a minimal/legacy success payload. Also
+    // guards against the operator having since navigated to a different
+    // job while this upload's own request was in flight (this page
+    // instance is reused across job navigations, see activeJobIdRef).
+    if (result?.comparison && jobId === activeJobIdRef.current) {
       setManualReauditDetail(result);
       setManualReauditDetailCapturedAt(new Date().toISOString());
     }
@@ -1460,7 +1473,10 @@ export const PdfAuditResultsPage: React.FC = () => {
       // Guards against a response that isn't actually a full comparison
       // (e.g. a legacy/minimal success payload) -- RegressionsDrilldown
       // expects a real comparison.regressions array once it trusts this.
-      if (result?.comparison) {
+      // Also guards against the operator having since navigated to a
+      // different job while this request was in flight (this page
+      // instance is reused across job navigations, see activeJobIdRef).
+      if (result?.comparison && jobId === activeJobIdRef.current) {
         setManualReauditDetail(result);
         setManualReauditDetailCapturedAt(new Date().toISOString());
       }

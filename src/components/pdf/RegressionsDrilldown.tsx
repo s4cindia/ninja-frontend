@@ -122,11 +122,23 @@ export function RegressionsDrilldown({
   // itemized detail under a count that covers every round.
   const details = rounds.length <= 1 ? latestEvent?.regressionDetailsJson : undefined;
 
+  // A round recorded before the newly-found/reappeared split existed only
+  // ever has the flat regressionsByCode (see AutoModeRound's own doc
+  // comment) -- mixing it into trueRegressionsByCode/newlyRevealedByCode
+  // alongside split-aware rounds would misrepresent it as one or the
+  // other, so it's aggregated separately into its own flat bucket instead
+  // and rendered as its own group below rather than being dropped.
   const aggregatedByCode = rounds.length > 0
     ? {
-        regressionsByCode: mergeByCode(rounds.map(r => r.regressionsByCode)),
-        trueRegressionsByCode: mergeByCode(rounds.map(r => r.trueRegressionsByCode)),
-        newlyRevealedByCode: mergeByCode(rounds.map(r => r.newlyRevealedByCode)),
+        regressionsByCode: mergeByCode(
+          rounds.filter(r => r.trueRegressionCount == null || r.newlyRevealedCount == null).map(r => r.regressionsByCode)
+        ),
+        trueRegressionsByCode: mergeByCode(
+          rounds.filter(r => r.trueRegressionCount != null && r.newlyRevealedCount != null).map(r => r.trueRegressionsByCode)
+        ),
+        newlyRevealedByCode: mergeByCode(
+          rounds.filter(r => r.trueRegressionCount != null && r.newlyRevealedCount != null).map(r => r.newlyRevealedByCode)
+        ),
       }
     : {
         regressionsByCode: latestEvent?.regressionsByCode ?? null,
@@ -167,14 +179,18 @@ export function RegressionsDrilldown({
               <p className="text-xs text-gray-500">
                 Page-level detail isn't available for this run — showing issue-code counts only.
               </p>
-              {hasSplit ? (
+              {hasSplit && (
                 <>
                   <CodeBreakdownList label="Newly found" byCode={aggregatedByCode.newlyRevealedByCode} badgeVariant="default" />
                   <CodeBreakdownList label="Reappeared" byCode={aggregatedByCode.trueRegressionsByCode} badgeVariant="warning" />
                 </>
-              ) : (
-                <CodeBreakdownList label="Regressions" byCode={aggregatedByCode.regressionsByCode} badgeVariant="warning" />
               )}
+              {/* Unconditional: CodeBreakdownList renders nothing for a null/empty byCode, and this is where a round with no split data of its own still shows up when other rounds in scope do have one. */}
+              <CodeBreakdownList
+                label={hasSplit ? 'Other regressions' : 'Regressions'}
+                byCode={aggregatedByCode.regressionsByCode}
+                badgeVariant="warning"
+              />
             </div>
           ) : (
             <p className="text-sm text-gray-400 text-center py-8">No regression detail is available for this job.</p>

@@ -264,6 +264,36 @@ describe('RegressionsDrilldown', () => {
       expect(within(dialog).getByText('PDF-ALT-001 ×8')).toBeInTheDocument();
     });
 
+    it('keeps an older round\'s unsplit regressionsByCode visible alongside a newer round\'s split tallies, instead of dropping it', () => {
+      // Round 1 predates the newly-found/reappeared split (only
+      // regressionsByCode, no trueRegressionCount/newlyRevealedCount);
+      // round 2 has the split. PdfStatsCards' displayed count includes
+      // both rounds, so round 1's regressions must still show up somewhere.
+      const history = [reauditEvent({
+        trueRegressionCount: 2,
+        newlyRevealedCount: 1,
+        trueRegressionsByCode: { 'PDF-HEAD-001': 2 },
+        newlyRevealedByCode: { 'PDF-TABLE-001': 1 },
+      })];
+      const rounds = [
+        autoModeRound({ round: 1, regressionsByCode: { 'PDF-OLD-001': 4 } }),
+        autoModeRound({
+          round: 2,
+          trueRegressionCount: 2,
+          newlyRevealedCount: 1,
+          trueRegressionsByCode: { 'PDF-HEAD-001': 2 },
+          newlyRevealedByCode: { 'PDF-TABLE-001': 1 },
+        }),
+      ];
+
+      renderDrilldown({ remediationHistory: history, rounds });
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('PDF-HEAD-001 ×2')).toBeInTheDocument();
+      expect(within(dialog).getByText('PDF-TABLE-001 ×1')).toBeInTheDocument();
+      expect(within(dialog).getByText('PDF-OLD-001 ×4')).toBeInTheDocument();
+    });
+
     it('falls through to the aggregated tallies instead of a single round\'s itemized regressionDetailsJson once more than one round is in scope', () => {
       const history = [reauditEvent({
         regressionsByCode: { 'PDF-ALT-001': 2 },
