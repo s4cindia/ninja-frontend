@@ -2472,6 +2472,70 @@ describe('PdfAuditResultsPage', () => {
       expect(screen.queryByText('Upload page')).not.toBeInTheDocument();
     });
 
+    it('captures the manual reaudit response instead of discarding it, so the regressions drill-down shows its full detail (R02-F01)', async () => {
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: createMockAuditResult() } });
+        if (url === statusUrl) return Promise.resolve({
+          data: {
+            data: {
+              status: 'complete',
+              taggerSource: 'adobe',
+              postRemediationStatus: 'complete',
+              postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 5, remaining: 2, regressions: 1, resolutionRate: 71 },
+            },
+          },
+        });
+        if (url === aiUrl) return Promise.resolve(emptyAiResponse);
+        return Promise.resolve({ data: { data: {} } });
+      });
+      mockApi.post.mockResolvedValue({
+        data: {
+          data: {
+            success: true,
+            jobId,
+            originalAuditId: 'audit-1',
+            reauditId: 'audit-2',
+            fileName: 'file.pdf',
+            comparison: {
+              resolved: [],
+              remaining: [],
+              regressions: [
+                { code: 'PDF-ALT-009', severity: 'serious', message: 'Alt text regressed after this re-audit', page: 3, location: 'page 3' },
+              ],
+            },
+            metrics: {
+              totalOriginal: 10,
+              totalNew: 8,
+              resolvedCount: 5,
+              remainingCount: 2,
+              regressionCount: 1,
+              resolutionRate: 71,
+              criticalResolved: 0,
+              criticalRemaining: 0,
+              severityBreakdown: {
+                critical: { resolved: 0, remaining: 0 },
+                serious: { resolved: 0, remaining: 0 },
+                moderate: { resolved: 0, remaining: 0 },
+                minor: { resolved: 0, remaining: 0 },
+              },
+            },
+          },
+        },
+      });
+
+      renderWithRouter(jobId);
+
+      await screen.findByRole('button', { name: /regressions/ });
+      fireEvent.click(screen.getByRole('button', { name: 'Re-run Audit' }));
+      await waitFor(() => {
+        expect(mockApi.post).toHaveBeenCalledWith(reauditUrl);
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Alt text regressed after this re-audit')).toBeInTheDocument();
+    });
+
     it('shows a disabled "Re-running…" state while the request is in flight, then re-enables', async () => {
       const mockResult = createMockAuditResult();
       mockApi.get.mockImplementation((url: string) => {

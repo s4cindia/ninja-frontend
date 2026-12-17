@@ -64,7 +64,10 @@ function formatCodeBreakdown(byCode: Record<string, number> | null | undefined):
   return entries.sort((a, b) => b.count - a.count);
 }
 
-function CodeBreakdownList({ label, byCode, badgeVariant }: { label: string; byCode: Record<string, number> | null | undefined; badgeVariant: 'default' | 'warning' }) {
+/** Exported for reuse by RegressionsDrilldown (R02-F01), which falls back
+ * to these same per-code tallies when page-level regression detail isn't
+ * available for a run. */
+export function CodeBreakdownList({ label, byCode, badgeVariant }: { label: string; byCode: Record<string, number> | null | undefined; badgeVariant: 'default' | 'warning' }) {
   const entries = formatCodeBreakdown(byCode);
   if (!entries) return null;
 
