@@ -43,6 +43,8 @@ export const TenantWorkflowSettings: React.FC = () => {
   const [colorContrastMode, setColorContrastMode] = useState<AiRemediationConfig['colorContrastMode']>('guidance-only');
   const [linkTextMode, setLinkTextMode] = useState<AiRemediationConfig['linkTextMode']>('guidance-only');
   const [bookmarkMode, setBookmarkMode] = useState<AiRemediationConfig['bookmarkMode']>('guidance-only');
+  const [linkAutoUri, setLinkAutoUri] = useState(false);
+  const [linkAutoPlacement, setLinkAutoPlacement] = useState(false);
   const [fullAutoModeDefault, setFullAutoModeDefault] = useState(false);
   const [autoEscalateOnStallDefault, setAutoEscalateOnStallDefault] = useState(false);
   const [fullQCDefault, setFullQCDefault] = useState(false);
@@ -99,6 +101,8 @@ export const TenantWorkflowSettings: React.FC = () => {
       setColorContrastMode(currentAiRemediationConfig.colorContrastMode);
       setLinkTextMode(currentAiRemediationConfig.linkTextMode);
       setBookmarkMode(currentAiRemediationConfig.bookmarkMode);
+      setLinkAutoUri(currentAiRemediationConfig.linkAutoUri ?? false);
+      setLinkAutoPlacement(currentAiRemediationConfig.linkAutoPlacement ?? false);
       setFullAutoModeDefault(currentAiRemediationConfig.fullAutoModeDefault);
       setAutoEscalateOnStallDefault(currentAiRemediationConfig.autoEscalateOnStallDefault);
       setFullQCDefault(currentAiRemediationConfig.fullQCDefault);
@@ -227,12 +231,14 @@ export const TenantWorkflowSettings: React.FC = () => {
   const handleSaveAiRemediationConfig = async () => {
     try {
       setSavingAiRemediation(true);
-      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, colorContrastMode, linkTextMode, bookmarkMode, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault, epubFromPdfDefault, epubTlReleaseRequired, epubCertifyingOrganisation: epubCertifyingOrganisation.trim() || null, epubCertifierCredential: epubCertifierCredential.trim() || null });
+      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, colorContrastMode, linkTextMode, bookmarkMode, linkAutoUri, linkAutoPlacement, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault, epubFromPdfDefault, epubTlReleaseRequired, epubCertifyingOrganisation: epubCertifyingOrganisation.trim() || null, epubCertifierCredential: epubCertifierCredential.trim() || null });
       setAiRemediationConfig(updated);
       setAltTextMode(updated.altTextMode);
       setColorContrastMode(updated.colorContrastMode);
       setLinkTextMode(updated.linkTextMode);
       setBookmarkMode(updated.bookmarkMode);
+      setLinkAutoUri(updated.linkAutoUri ?? false);
+      setLinkAutoPlacement(updated.linkAutoPlacement ?? false);
       setFullAutoModeDefault(updated.fullAutoModeDefault);
       setAutoEscalateOnStallDefault(updated.autoEscalateOnStallDefault);
       setFullQCDefault(updated.fullQCDefault);
@@ -783,6 +789,46 @@ export const TenantWorkflowSettings: React.FC = () => {
           </select>
         </div>
 
+        <div className="border-t border-gray-200 pt-5 flex items-center justify-between">
+          <div className="flex-1">
+            <h4 className="text-sm font-medium text-gray-700">Auto-detect web addresses as links</h4>
+            <p className="mt-1 text-xs text-gray-500">
+              Turns printed web addresses into links. Off by default.
+            </p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer ml-4">
+            <input
+              type="checkbox"
+              aria-label="Auto-detect web addresses as links"
+              className="sr-only peer"
+              checked={linkAutoUri}
+              disabled={!isAdmin || savingAiRemediation}
+              onChange={(e) => setLinkAutoUri(e.target.checked)}
+            />
+            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+          </label>
+        </div>
+
+        <div className="border-t border-gray-200 pt-5 flex items-center justify-between">
+          <div className="flex-1">
+            <h4 className="text-sm font-medium text-gray-700">Auto-place link annotations</h4>
+            <p className="mt-1 text-xs text-gray-500">
+              Moves link annotations onto their text. Off by default.
+            </p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer ml-4">
+            <input
+              type="checkbox"
+              aria-label="Auto-place link annotations"
+              className="sr-only peer"
+              checked={linkAutoPlacement}
+              disabled={!isAdmin || savingAiRemediation}
+              onChange={(e) => setLinkAutoPlacement(e.target.checked)}
+            />
+            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+          </label>
+        </div>
+
         <div>
           <label htmlFor="bookmarkMode" className="block text-sm font-medium text-gray-700 mb-1">
             Bookmarks
@@ -980,6 +1026,8 @@ export const TenantWorkflowSettings: React.FC = () => {
                   colorContrastMode === (aiRemediationConfig?.colorContrastMode ?? 'guidance-only') &&
                   linkTextMode === (aiRemediationConfig?.linkTextMode ?? 'guidance-only') &&
                   bookmarkMode === (aiRemediationConfig?.bookmarkMode ?? 'guidance-only') &&
+                  linkAutoUri === (aiRemediationConfig?.linkAutoUri ?? false) &&
+                  linkAutoPlacement === (aiRemediationConfig?.linkAutoPlacement ?? false) &&
                   fullAutoModeDefault === (aiRemediationConfig?.fullAutoModeDefault ?? false) &&
                   autoEscalateOnStallDefault === (aiRemediationConfig?.autoEscalateOnStallDefault ?? false) &&
                   fullQCDefault === (aiRemediationConfig?.fullQCDefault ?? false) &&
