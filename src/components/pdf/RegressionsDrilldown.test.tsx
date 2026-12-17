@@ -234,6 +234,26 @@ describe('RegressionsDrilldown', () => {
       expect(within(dialog).getByText('PDF-ALT-001 ×20')).toBeInTheDocument();
     });
 
+    it('does not also show the combined flat tally alongside the split for a single event, since the flat tally there is the split\'s own total, not a disjoint remainder', () => {
+      // A single manual-reaudit event's own regressionsByCode is its FULL
+      // tally; trueRegressionsByCode/newlyRevealedByCode just break that
+      // same total down further -- showing both would double it.
+      const history = [reauditEvent({
+        regressionsByCode: { 'PDF-ALT-001': 3, 'PDF-HEAD-001': 2 },
+        trueRegressionCount: 3,
+        newlyRevealedCount: 2,
+        trueRegressionsByCode: { 'PDF-ALT-001': 3 },
+        newlyRevealedByCode: { 'PDF-HEAD-001': 2 },
+      })];
+
+      renderDrilldown({ remediationHistory: history });
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).queryByText('Other regressions:')).not.toBeInTheDocument();
+      expect(within(dialog).getAllByText('PDF-ALT-001 ×3')).toHaveLength(1);
+      expect(within(dialog).getAllByText('PDF-HEAD-001 ×2')).toHaveLength(1);
+    });
+
     it('aggregates tallies across every round in the current run, matching the scope PdfStatsCards sums into the displayed count -- not just the latest round', () => {
       // Two rounds of the current Auto Mode run: round 1 had regressions that
       // round 2's own event alone doesn't carry. The displayed count is the

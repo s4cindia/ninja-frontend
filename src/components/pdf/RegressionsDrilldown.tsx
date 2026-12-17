@@ -140,11 +140,21 @@ export function RegressionsDrilldown({
           rounds.filter(r => r.trueRegressionCount != null && r.newlyRevealedCount != null).map(r => r.newlyRevealedByCode)
         ),
       }
-    : {
-        regressionsByCode: latestEvent?.regressionsByCode ?? null,
-        trueRegressionsByCode: latestEvent?.trueRegressionsByCode ?? null,
-        newlyRevealedByCode: latestEvent?.newlyRevealedByCode ?? null,
-      };
+    : // A single event's own regressionsByCode is its FULL tally, with the
+      // split fields (when present) breaking that same tally down further
+      // -- unlike the per-round aggregation above, they're not disjoint
+      // here, so showing both would double-count every regression.
+      (latestEvent?.trueRegressionCount != null && latestEvent?.newlyRevealedCount != null)
+      ? {
+          regressionsByCode: null,
+          trueRegressionsByCode: latestEvent.trueRegressionsByCode ?? null,
+          newlyRevealedByCode: latestEvent.newlyRevealedByCode ?? null,
+        }
+      : {
+          regressionsByCode: latestEvent?.regressionsByCode ?? null,
+          trueRegressionsByCode: null,
+          newlyRevealedByCode: null,
+        };
   const hasSplit = aggregatedByCode.trueRegressionsByCode != null || aggregatedByCode.newlyRevealedByCode != null;
 
   return (
