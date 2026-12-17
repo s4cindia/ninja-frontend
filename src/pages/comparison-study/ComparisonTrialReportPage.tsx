@@ -13,6 +13,8 @@ import {
 } from '@/hooks/useComparisonStudy';
 import { formatDuration } from '@/utils/format';
 import type { ExternalPacReportSummary, ComparisonTaggerSource, ComparisonAutoTagStatus } from '@/types/comparisonStudy.types';
+import { PacCategoryEntryGrid, PacCategoryBreakdown } from '@/components/shared/PacCategoryForm';
+import { sumPacCategoryFailed, sumPacCategoryPassed, emptyPacCategoryDraft, parsePacCategoryDraft } from '@/types/pacCategories';
 
 function taggerLabel(taggerSource: ComparisonTaggerSource, autoTagStatus: ComparisonAutoTagStatus): string {
   if (taggerSource === 'seam-c') return 'Seam-C';
@@ -84,14 +86,6 @@ function MetricTile({
   );
 }
 
-const PAC_SUMMARY_FIELDS: { key: keyof ExternalPacReportSummary; label: string }[] = [
-  { key: 'pass', label: 'Pass' },
-  { key: 'fail', label: 'Fail' },
-  { key: 'untested', label: 'Untested' },
-  { key: 'humanRequired', label: 'Human Required' },
-  { key: 'notApplicable', label: 'Not Applicable' },
-];
-
 /**
  * A real, external PAC-tool report file the operator uploads by hand — not
  * Ninja's own self-generated PAC report (that's PacReportModal, unrelated)
@@ -105,9 +99,7 @@ function ExternalPacReportCard({ trialId }: { trialId: string }) {
   const deleteMutation = useDeleteExternalPacReport(trialId);
 
   const [file, setFile] = useState<File | null>(null);
-  const [counts, setCounts] = useState<Record<keyof ExternalPacReportSummary, string>>({
-    pass: '', fail: '', untested: '', humanRequired: '', notApplicable: '',
-  });
+  const [draft, setDraft] = useState(emptyPacCategoryDraft);
   const [error, setError] = useState<string | null>(null);
   const [isRefreshingDownload, setIsRefreshingDownload] = useState(false);
 
@@ -134,17 +126,16 @@ function ExternalPacReportCard({ trialId }: { trialId: string }) {
       setError('Choose a PAC report file first.');
       return;
     }
-    const summary: ExternalPacReportSummary = {};
-    for (const { key, label } of PAC_SUMMARY_FIELDS) {
-      const raw = counts[key].trim();
-      if (!raw) continue;
-      const n = Number(raw);
-      if (!Number.isInteger(n) || n < 0) {
-        setError(`${label} must be a whole number of 0 or more.`);
-        return;
-      }
-      summary[key] = n;
+    const parsed = parsePacCategoryDraft(draft);
+    if ('error' in parsed) {
+      setError(parsed.error);
+      return;
     }
+    const summary: ExternalPacReportSummary = {
+      categories: parsed.categories,
+      fail: sumPacCategoryFailed(parsed.categories),
+      pass: sumPacCategoryPassed(parsed.categories),
+    };
     uploadMutation.mutate(
       { file, summary },
       { onError: () => setError('Failed to upload External PAC Report — please retry.') }
@@ -184,20 +175,26 @@ function ExternalPacReportCard({ trialId }: { trialId: string }) {
       <div className="bg-white rounded-lg shadow p-6">
         <h3 className="text-sm font-semibold mb-1">External PAC Report</h3>
         <p className="text-xs text-gray-400 mb-4">{pacReport.originalFileName}</p>
-        <div className="grid grid-cols-5 gap-3 mb-4">
-          {[
-            { label: 'Pass', value: pacReport.pass },
-            { label: 'Fail', value: pacReport.fail },
-            { label: 'Untested', value: pacReport.untested },
-            { label: 'Human Required', value: pacReport.humanRequired },
-            { label: 'Not Applicable', value: pacReport.notApplicable },
-          ].map((c) => (
-            <div key={c.label} className="text-center">
-              <p className="text-lg font-bold tabular-nums text-gray-800">{c.value ?? '--'}</p>
-              <p className="text-xs text-gray-400 mt-1">{c.label}</p>
-            </div>
-          ))}
-        </div>
+        {pacReport.categories && pacReport.categories.length > 0 ? (
+          <PacCategoryBreakdown categories={pacReport.categories} />
+        ) : (
+          // Old flat record, uploaded before the category breakdown existed
+          // -- still readable, just display-only.
+          <div className="grid grid-cols-5 gap-3 mb-4">
+            {[
+              { label: 'Pass', value: pacReport.pass },
+              { label: 'Fail', value: pacReport.fail },
+              { label: 'Untested', value: pacReport.untested },
+              { label: 'Human Required', value: pacReport.humanRequired },
+              { label: 'Not Applicable', value: pacReport.notApplicable },
+            ].map((c) => (
+              <div key={c.label} className="text-center">
+                <p className="text-lg font-bold tabular-nums text-gray-800">{c.value ?? '--'}</p>
+                <p className="text-xs text-gray-400 mt-1">{c.label}</p>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-4">
           <a
             href={pacReport.downloadUrl}
@@ -223,33 +220,22 @@ function ExternalPacReportCard({ trialId }: { trialId: string }) {
     <div className="bg-white rounded-lg shadow p-6">
       <h3 className="text-sm font-semibold mb-1">External PAC Report</h3>
       <p className="text-xs text-gray-400 mb-4">
-        Upload the real PAC-tool export for this file and enter its summary counts — there's no automated parser, so these are hand-entered.
+        Upload the real PAC-tool export for this file and enter its per-category counts — there's no automated parser, so these are hand-entered.
       </p>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 mb-4">
-        <div className="col-span-2 sm:col-span-3">
-          <label htmlFor="external-pac-report-file" className="block text-xs font-medium text-gray-600 mb-1">PAC Report File</label>
-          <input
-            id="external-pac-report-file"
-            type="file"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            className="block w-full text-sm text-gray-600 file:mr-3 file:py-1 file:px-2 file:rounded file:border file:border-gray-300 file:text-xs file:bg-white hover:file:bg-gray-50"
-          />
-        </div>
-        {PAC_SUMMARY_FIELDS.map(({ key, label }) => (
-          <div key={key}>
-            <label htmlFor={`external-pac-report-${key}`} className="block text-xs font-medium text-gray-600 mb-1">{label}</label>
-            <input
-              id={`external-pac-report-${key}`}
-              type="number"
-              min={0}
-              step={1}
-              value={counts[key]}
-              onChange={(e) => setCounts((prev) => ({ ...prev, [key]: e.target.value }))}
-              className="w-full px-3 py-2 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary-500"
-            />
-          </div>
-        ))}
+      <div className="mb-4">
+        <label htmlFor="external-pac-report-file" className="block text-xs font-medium text-gray-600 mb-1">PAC Report File</label>
+        <input
+          id="external-pac-report-file"
+          type="file"
+          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          className="block w-full text-sm text-gray-600 file:mr-3 file:py-1 file:px-2 file:rounded file:border file:border-gray-300 file:text-xs file:bg-white hover:file:bg-gray-50"
+        />
       </div>
+      <PacCategoryEntryGrid
+        idPrefix="external-pac-report"
+        draft={draft}
+        onChange={(key, field, value) => setDraft((prev) => ({ ...prev, [key]: { ...prev[key], [field]: value } }))}
+      />
       {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
       <button
         onClick={handleUpload}

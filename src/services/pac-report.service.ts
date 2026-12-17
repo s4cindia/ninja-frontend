@@ -6,6 +6,7 @@
  */
 
 import { api } from './api';
+import type { PacCategoryCount } from '../types/pacCategories';
 
 // ─── Types (mirrors backend PacReport interfaces) ─────────────────────────────
 
@@ -111,6 +112,14 @@ export interface JobExternalPacReport {
   humanRequired: number | null;
   notApplicable: number | null;
   /**
+   * PAC 2026's own 11-category Passed/Warned/Failed breakdown (R02-F04) --
+   * proposed, not yet persisted by the backend, so null for every record
+   * today including ones uploaded through the new category form until that
+   * ships. pass/fail above are still populated (computed from these
+   * categories client-side at upload time) so existing readers keep working.
+   */
+  categories?: PacCategoryCount[] | null;
+  /**
    * Hash of the remediated PDF this report was uploaded against; null when
    * no remediated file existed yet (certification refuses such a report).
    */
@@ -127,6 +136,10 @@ export interface JobExternalPacReportSummary {
   untested?: number;
   humanRequired?: number;
   notApplicable?: number;
+  /** New PAC-shaped category breakdown (R02-F04); pass/fail above are still
+   * sent too, computed from these categories, for a backend that doesn't
+   * store categories yet. */
+  categories?: PacCategoryCount[];
 }
 
 export async function getJobExternalPacReportUploadUrl(
