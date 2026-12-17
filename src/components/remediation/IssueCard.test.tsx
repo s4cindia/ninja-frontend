@@ -1018,3 +1018,54 @@ describe('IssueCard -- terminal and unknown suggestion statuses', () => {
   });
 });
 
+// Backend PR #1077: a contrast fix withheld as a possible detection false
+// positive (isContrastDetectionFalsePositive) goes terminal 'not-applicable'
+// with requiresManualReview set and the reason in guidance -- but the
+// suggestion's own `value` (the corrected color it would have applied) is
+// left over from before the hold, and must not mask that reason.
+describe('IssueCard -- contrast issue held for manual review (not-applicable + requiresManualReview)', () => {
+  const base: AiAnalysis = {
+    id: 'ai-contrast',
+    jobId: 'job-1',
+    issueId: 'pdf-issue-1',
+    suggestionType: 'color-contrast-fix',
+    value: '#1a1a1a',
+    guidance: "Ninja's colour computation says this passes; audit disagrees. Check visually. Measured #1a1a1a on #ffffff = 5.2:1, required 4.5:1.",
+    confidence: 0.95,
+    rationale: 'because',
+    model: 'rule-based',
+    applyMode: 'apply-to-pdf',
+    status: 'not-applicable',
+    lastErrorReason: "Ninja's colour computation says this passes; audit disagrees. Check visually. Measured #1a1a1a on #ffffff = 5.2:1, required 4.5:1.",
+    requiresManualReview: true,
+    manualReviewCompletedAt: null,
+    createdAt: '2024-01-15T10:00:00Z',
+    updatedAt: '2024-01-15T10:00:00Z',
+  };
+
+  it('shows the manual-review reason as plain text instead of the leftover corrected-color value', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={base} />);
+
+    expect(screen.getByText(base.guidance!)).toBeInTheDocument();
+    expect(screen.queryByText('#1a1a1a')).not.toBeInTheDocument();
+  });
+
+  it('does not show the reason twice (once via guidance, once via lastErrorReason)', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={base} />);
+
+    expect(screen.getAllByText(base.guidance!)).toHaveLength(1);
+  });
+
+  it('falls back to the leftover value once the manual review is marked complete', () => {
+    renderWithQuery(
+      <IssueCard
+        issue={mockPdfIssue}
+        jobId="job-1"
+        aiSuggestion={{ ...base, manualReviewCompletedAt: '2024-01-16T00:00:00Z' }}
+      />
+    );
+
+    expect(screen.getByText('#1a1a1a')).toBeInTheDocument();
+  });
+});
+
