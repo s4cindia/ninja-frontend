@@ -7,9 +7,11 @@ import { cn } from '@/utils/cn';
 import { api } from '@/services/api';
 import { isMatterhornIssue } from '@/utils/matterhorn';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { RegressionsDrilldown } from '@/components/pdf/RegressionsDrilldown';
 import type { PdfAuditResult } from '@/types/pdf.types';
 import type { AiAnalysis } from '@/components/remediation/IssueCard';
 import type { AutoModeRound } from '@/hooks/useAutoMode';
+import type { RemediationHistoryRun, ReauditComparisonResult } from '@/types/pdf-remediation.types';
 
 // ─── localStorage persistence ─────────────────────────────────────────────────
 
@@ -125,6 +127,22 @@ export interface PdfStatsCardsProps {
    * manual (non-Auto-Mode) remediation pass that has no round history.
    */
   rounds?: AutoModeRound[];
+  /**
+   * Raw, unfiltered remediation history (same data PdfPhaseStepper reads) --
+   * powers the "N regressions" drill-down below (R02-F01). Omit (or pass
+   * []) to keep that figure non-interactive, e.g. for a caller with no
+   * history source available.
+   */
+  remediationHistory?: RemediationHistoryRun[];
+  /**
+   * Full comparison from the most recent manual reaudit action on this job
+   * (Re-run Audit button, or VerifyManualFixesCard's Upload Fixed PDF) --
+   * see RegressionsDrilldown's own doc comment for how this is used and
+   * when it's trusted.
+   */
+  manualReauditDetail?: ReauditComparisonResult | null;
+  /** When manualReauditDetail was captured (ISO timestamp) -- required whenever manualReauditDetail is non-null, see RegressionsDrilldown. */
+  manualReauditDetailCapturedAt?: string | null;
 }
 
 // ─── Card shell ───────────────────────────────────────────────────────────────
@@ -221,8 +239,12 @@ export function PdfStatsCards({
   isRetryingAutoTag,
   jobId,
   rounds = [],
+  remediationHistory = [],
+  manualReauditDetail = null,
+  manualReauditDetailCapturedAt = null,
 }: PdfStatsCardsProps) {
   const [expanded, setExpanded] = useState<CardState>(() => readStorage());
+  const [isRegressionsModalOpen, setIsRegressionsModalOpen] = useState(false);
 
   const toggle = (card: keyof CardState) =>
     setExpanded(prev => {
@@ -552,9 +574,13 @@ export function PdfStatsCards({
                 ? 'Issues that were fixed in an earlier round but reappeared in a later one, summed across every round of this run.'
                 : 'Issues that were fixed in an earlier round but reappeared in this round\'s re-audit.'}
               >
-                <span className="text-amber-700 underline decoration-dotted">
+                <button
+                  type="button"
+                  className="text-amber-700 underline decoration-dotted hover:text-amber-900"
+                  onClick={(e) => { e.stopPropagation(); setIsRegressionsModalOpen(true); }}
+                >
                   <strong>{postFixValidation.regressions}</strong> regressions
-                </span>
+                </button>
               </InfoTooltip>
             )}
           </div>
@@ -695,6 +721,7 @@ export function PdfStatsCards({
   // ─── Render ──────────────────────────────────────────────────────────────────
 
   return (
+    <>
     <div className="flex gap-4 items-start px-6 py-4 bg-gray-50 border-b border-gray-200">
       <StatsCard
         title="Auto Tag"
@@ -729,5 +756,14 @@ export function PdfStatsCards({
         {aiDetail}
       </StatsCard>
     </div>
+    <RegressionsDrilldown
+      isOpen={isRegressionsModalOpen}
+      onClose={() => setIsRegressionsModalOpen(false)}
+      remediationHistory={remediationHistory}
+      manualReauditDetail={manualReauditDetail}
+      manualReauditDetailCapturedAt={manualReauditDetailCapturedAt}
+      rounds={rounds}
+    />
+    </>
   );
 }

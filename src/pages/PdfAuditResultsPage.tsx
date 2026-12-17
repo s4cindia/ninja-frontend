@@ -572,6 +572,27 @@ export const PdfAuditResultsPage: React.FC = () => {
   }, [jobId]);
   const [isRetryingAutoTag, setIsRetryingAutoTag] = useState(false);
   const [isReRunningAudit, setIsReRunningAudit] = useState(false);
+  // Full comparison from the most recent manual reaudit (Re-run Audit, or
+  // VerifyManualFixesCard's Upload Fixed PDF) -- both endpoints already
+  // return this in their own response; PdfStatsCards' regressions
+  // drill-down (R02-F01) uses it when it's still fresh (see
+  // RegressionsDrilldown's own doc comment).
+  const [manualReauditDetail, setManualReauditDetail] = useState<ReauditComparisonResult | null>(null);
+  // When manualReauditDetail above was captured -- lets the drill-down tell
+  // a still-current snapshot apart from one a later reaudit has superseded,
+  // without relying on aggregate counts happening to differ (see
+  // RegressionsDrilldown's own doc comment).
+  const [manualReauditDetailCapturedAt, setManualReauditDetailCapturedAt] = useState<string | null>(null);
+  // This page instance is reused across job navigations (no key={jobId} on
+  // the route) -- without this, a manual reaudit captured for the
+  // previously-viewed job would keep being shown (and could even pass
+  // RegressionsDrilldown's freshness check) after navigating to a
+  // different job whose own history simply doesn't happen to have a later
+  // completedAt.
+  useEffect(() => {
+    setManualReauditDetail(null);
+    setManualReauditDetailCapturedAt(null);
+  }, [jobId]);
   const [showPacReport, setShowPacReport] = useState(false);
   const [showAcrobatReport, setShowAcrobatReport] = useState(false);
   const [showCertification, setShowCertification] = useState(false);
@@ -1370,7 +1391,16 @@ export const PdfAuditResultsPage: React.FC = () => {
   // which is what the checklist's re-audit steps key off — same field
   // reauditCurrentFile's fresh-fetch below reads, just via upload instead
   // of re-auditing the current stored file).
-  const handleManualFixReaudited = useCallback(async (_result: ReauditComparisonResult) => {
+  const handleManualFixReaudited = useCallback(async (result: ReauditComparisonResult) => {
+    // Same guard as handleReRunAuditForCurrentJob's own capture -- only
+    // trust a real comparison, not a minimal/legacy success payload. Also
+    // guards against the operator having since navigated to a different
+    // job while this upload's own request was in flight (this page
+    // instance is reused across job navigations, see activeJobIdRef).
+    if (result?.comparison && jobId === activeJobIdRef.current) {
+      setManualReauditDetail(result);
+      setManualReauditDetailCapturedAt(new Date().toISOString());
+    }
     await fetchAuditResult();
     bumpHistoryRefreshTrigger();
     if (!jobId) return;
@@ -1438,7 +1468,18 @@ export const PdfAuditResultsPage: React.FC = () => {
     if (!jobId || isReRunningAudit || remediationCycleActive) return;
     setIsReRunningAudit(true);
     try {
-      await api.post(`/pdf/${encodeURIComponent(jobId)}/remediation/re-audit-current`);
+      const response = await api.post(`/pdf/${encodeURIComponent(jobId)}/remediation/re-audit-current`);
+      const result = response.data?.data as ReauditComparisonResult | undefined;
+      // Guards against a response that isn't actually a full comparison
+      // (e.g. a legacy/minimal success payload) -- RegressionsDrilldown
+      // expects a real comparison.regressions array once it trusts this.
+      // Also guards against the operator having since navigated to a
+      // different job while this request was in flight (this page
+      // instance is reused across job navigations, see activeJobIdRef).
+      if (result?.comparison && jobId === activeJobIdRef.current) {
+        setManualReauditDetail(result);
+        setManualReauditDetailCapturedAt(new Date().toISOString());
+      }
       toast.success('Audit re-run complete');
       await fetchAuditResult();
       await fetchJobFlags();
@@ -1999,6 +2040,9 @@ export const PdfAuditResultsPage: React.FC = () => {
         isRetryingAutoTag={isRetryingAutoTag}
         jobId={jobId!}
         rounds={autoModeRoundHistoryQuery.data ?? []}
+        remediationHistory={remediationHistoryQuery.data ?? []}
+        manualReauditDetail={manualReauditDetail}
+        manualReauditDetailCapturedAt={manualReauditDetailCapturedAt}
       />
 
       {autoModeStatusQuery.data && autoModeStatusQuery.data.autoStatus !== null && (

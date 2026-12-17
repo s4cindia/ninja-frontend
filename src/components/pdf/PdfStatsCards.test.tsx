@@ -5,6 +5,7 @@ import { isMatterhornIssue } from '@/utils/matterhorn';
 import type { PdfAuditResult, PdfAuditIssue } from '@/types/pdf.types';
 import type { AiAnalysis } from '@/components/remediation/IssueCard';
 import type { AutoModeRound } from '@/hooks/useAutoMode';
+import type { RemediationHistoryRun, ReauditComparisonResult } from '@/types/pdf-remediation.types';
 
 const mockAuditResult = { issues: [] } as unknown as PdfAuditResult;
 
@@ -21,7 +22,11 @@ function round(overrides: Partial<AutoModeRound> & { round: number }): AutoModeR
   };
 }
 
-function renderCard(autoTagInfo: AutoTagInfo | null, rounds?: AutoModeRound[]) {
+function renderCard(
+  autoTagInfo: AutoTagInfo | null,
+  rounds?: AutoModeRound[],
+  opts?: { remediationHistory?: RemediationHistoryRun[]; manualReauditDetail?: ReauditComparisonResult | null },
+) {
   return render(
     <PdfStatsCards
       autoTagInfo={autoTagInfo}
@@ -36,6 +41,8 @@ function renderCard(autoTagInfo: AutoTagInfo | null, rounds?: AutoModeRound[]) {
       isRetryingAutoTag={false}
       jobId="job-1"
       rounds={rounds}
+      remediationHistory={opts?.remediationHistory}
+      manualReauditDetail={opts?.manualReauditDetail}
     />
   );
 }
@@ -241,7 +248,7 @@ describe('PdfStatsCards — post-fix validation resolution rate', () => {
     expect(screen.getByText('Validating fixes…')).toBeInTheDocument();
   });
 
-  it('explains "resolved" and "regressions" on click, so an operator does not have to ask what they mean', () => {
+  it('explains "resolved" on click, so an operator does not have to ask what it means', () => {
     renderCard({
       status: 'complete',
       postRemediationStatus: 'complete',
@@ -250,9 +257,57 @@ describe('PdfStatsCards — post-fix validation resolution rate', () => {
 
     fireEvent.click(screen.getByText('50', { selector: 'strong' }));
     expect(screen.getByText(/independently confirmed are now actually fixed/)).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByText('20', { selector: 'strong' }));
-    expect(screen.getByText(/fixed in an earlier round but reappeared/)).toBeInTheDocument();
+  describe('regressions drill-down (R02-F01)', () => {
+    it('still shows the existing tooltip explanation on hover, and opens the drill-down dialog on click instead of toggling it', () => {
+      renderCard({
+        status: 'complete',
+        postRemediationStatus: 'complete',
+        postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 50, remaining: 756, regressions: 20, resolutionRate: 6.44 },
+      });
+
+      const regressionsButton = screen.getByRole('button', { name: /regressions/ });
+      fireEvent.mouseEnter(regressionsButton.parentElement!);
+      expect(screen.getByText(/fixed in an earlier round but reappeared/)).toBeInTheDocument();
+
+      fireEvent.click(regressionsButton);
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Regressions')).toBeInTheDocument();
+    });
+
+    it('renders the per-code tallies in the dialog when no richer detail is available for the run', () => {
+      const history: RemediationHistoryRun[] = [{
+        cycleNumber: 1,
+        events: [{
+          action: 'reaudit',
+          source: 'reaudit_current_file',
+          status: 'completed',
+          resolvedCount: 50,
+          remainingCount: 756,
+          regressionCount: 20,
+          resolutionRate: 6.44,
+          startedAt: '2026-08-26T00:00:00.000Z',
+          completedAt: '2026-08-26T00:05:00.000Z',
+          regressionsByCode: { 'PDF-ALT-001': 20 },
+        }],
+      }];
+
+      renderCard(
+        {
+          status: 'complete',
+          postRemediationStatus: 'complete',
+          postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 50, remaining: 756, regressions: 20, resolutionRate: 6.44 },
+        },
+        undefined,
+        { remediationHistory: history },
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /regressions/ }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText(/page-level detail isn't available/i)).toBeInTheDocument();
+      expect(within(dialog).getByText('PDF-ALT-001 ×20')).toBeInTheDocument();
+    });
   });
 
   describe('cumulative across rounds (D-21)', () => {

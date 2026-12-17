@@ -2472,6 +2472,230 @@ describe('PdfAuditResultsPage', () => {
       expect(screen.queryByText('Upload page')).not.toBeInTheDocument();
     });
 
+    it('captures the manual reaudit response instead of discarding it, so the regressions drill-down shows its full detail (R02-F01)', async () => {
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: createMockAuditResult() } });
+        if (url === statusUrl) return Promise.resolve({
+          data: {
+            data: {
+              status: 'complete',
+              taggerSource: 'adobe',
+              postRemediationStatus: 'complete',
+              postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 5, remaining: 2, regressions: 1, resolutionRate: 71 },
+            },
+          },
+        });
+        if (url === aiUrl) return Promise.resolve(emptyAiResponse);
+        return Promise.resolve({ data: { data: {} } });
+      });
+      mockApi.post.mockResolvedValue({
+        data: {
+          data: {
+            success: true,
+            jobId,
+            originalAuditId: 'audit-1',
+            reauditId: 'audit-2',
+            fileName: 'file.pdf',
+            comparison: {
+              resolved: [],
+              remaining: [],
+              regressions: [
+                { code: 'PDF-ALT-009', severity: 'serious', message: 'Alt text regressed after this re-audit', page: 3, location: 'page 3' },
+              ],
+            },
+            metrics: {
+              totalOriginal: 10,
+              totalNew: 8,
+              resolvedCount: 5,
+              remainingCount: 2,
+              regressionCount: 1,
+              resolutionRate: 71,
+              criticalResolved: 0,
+              criticalRemaining: 0,
+              severityBreakdown: {
+                critical: { resolved: 0, remaining: 0 },
+                serious: { resolved: 0, remaining: 0 },
+                moderate: { resolved: 0, remaining: 0 },
+                minor: { resolved: 0, remaining: 0 },
+              },
+            },
+          },
+        },
+      });
+
+      renderWithRouter(jobId);
+
+      await screen.findByRole('button', { name: /regressions/ });
+      fireEvent.click(screen.getByRole('button', { name: 'Re-run Audit' }));
+      await waitFor(() => {
+        expect(mockApi.post).toHaveBeenCalledWith(reauditUrl);
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Alt text regressed after this re-audit')).toBeInTheDocument();
+    });
+
+    it('regression: resets the captured manual reaudit detail when navigating to a different job, instead of showing the previous job\'s issues under the new job\'s regressions button (this page instance is reused across job navigations)', async () => {
+      const jobA = jobId;
+      const jobB = 'job-456';
+      const statusResponse = (fileNameNote: string) => ({
+        data: {
+          data: {
+            status: 'complete',
+            taggerSource: 'adobe',
+            postRemediationStatus: 'complete',
+            postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 5, remaining: 2, regressions: 1, resolutionRate: 71, note: fileNameNote },
+          },
+        },
+      });
+
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: createMockAuditResult({ fileName: 'job-a.pdf' }) } });
+        if (url === statusUrl) return Promise.resolve(statusResponse('a'));
+        if (url === aiUrl) return Promise.resolve(emptyAiResponse);
+        if (url === `/pdf/job/${jobB}/audit/result`) return Promise.resolve({ data: { data: createMockAuditResult({ fileName: 'job-b.pdf' }) } });
+        if (url === `/pdf/${jobB}/auto-tag/status`) return Promise.resolve(statusResponse('b'));
+        if (url === `/pdf/${jobB}/ai-analysis`) return Promise.resolve(emptyAiResponse);
+        return Promise.resolve({ data: { data: {} } });
+      });
+      mockApi.post.mockResolvedValue({
+        data: {
+          data: {
+            success: true,
+            jobId: jobA,
+            originalAuditId: 'audit-1',
+            reauditId: 'audit-2',
+            fileName: 'file.pdf',
+            comparison: { resolved: [], remaining: [], regressions: [{ code: 'PDF-JOBA-999', severity: 'serious', message: 'Only job A should ever show this' }] },
+            metrics: {
+              totalOriginal: 10, totalNew: 8, resolvedCount: 5, remainingCount: 2, regressionCount: 1, resolutionRate: 71,
+              criticalResolved: 0, criticalRemaining: 0,
+              severityBreakdown: {
+                critical: { resolved: 0, remaining: 0 }, serious: { resolved: 0, remaining: 0 },
+                moderate: { resolved: 0, remaining: 0 }, minor: { resolved: 0, remaining: 0 },
+              },
+            },
+          },
+        },
+      });
+
+      function Harness() {
+        const navigate = useNavigate();
+        return (
+          <>
+            <button onClick={() => navigate(`/pdf/audit/${jobB}`)}>go-to-job-b</button>
+            <Routes>
+              <Route path="/pdf/audit/:jobId" element={<PdfAuditResultsPage />} />
+            </Routes>
+          </>
+        );
+      }
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/pdf/audit/${jobA}`]}>
+            <Harness />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await screen.findByText('job-a.pdf');
+      fireEvent.click(screen.getByRole('button', { name: 'Re-run Audit' }));
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith(reauditUrl));
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      expect(within(screen.getByRole('dialog')).getByText('Only job A should ever show this')).toBeInTheDocument();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).pop()!);
+
+      fireEvent.click(screen.getByRole('button', { name: 'go-to-job-b' }));
+      await screen.findByText('job-b.pdf');
+
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      expect(within(screen.getByRole('dialog')).queryByText('Only job A should ever show this')).not.toBeInTheDocument();
+    });
+
+    it('regression: ignores a manual reaudit response that resolves after the operator has already navigated to a different job', async () => {
+      const jobA = jobId;
+      const jobB = 'job-456';
+      const statusResponse = {
+        data: {
+          data: {
+            status: 'complete',
+            taggerSource: 'adobe',
+            postRemediationStatus: 'complete',
+            postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 5, remaining: 2, regressions: 1, resolutionRate: 71 },
+          },
+        },
+      };
+
+      let resolvePost!: (value: unknown) => void;
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: createMockAuditResult({ fileName: 'job-a.pdf' }) } });
+        if (url === statusUrl) return Promise.resolve(statusResponse);
+        if (url === aiUrl) return Promise.resolve(emptyAiResponse);
+        if (url === `/pdf/job/${jobB}/audit/result`) return Promise.resolve({ data: { data: createMockAuditResult({ fileName: 'job-b.pdf' }) } });
+        if (url === `/pdf/${jobB}/auto-tag/status`) return Promise.resolve(statusResponse);
+        if (url === `/pdf/${jobB}/ai-analysis`) return Promise.resolve(emptyAiResponse);
+        return Promise.resolve({ data: { data: {} } });
+      });
+      mockApi.post.mockImplementation(() => new Promise((resolve) => { resolvePost = resolve; }));
+
+      function Harness() {
+        const navigate = useNavigate();
+        return (
+          <>
+            <button onClick={() => navigate(`/pdf/audit/${jobB}`)}>go-to-job-b</button>
+            <Routes>
+              <Route path="/pdf/audit/:jobId" element={<PdfAuditResultsPage />} />
+            </Routes>
+          </>
+        );
+      }
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/pdf/audit/${jobA}`]}>
+            <Harness />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await screen.findByText('job-a.pdf');
+      fireEvent.click(screen.getByRole('button', { name: 'Re-run Audit' }));
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith(reauditUrl));
+
+      // Navigate away from job A while its own re-audit request is still in flight.
+      fireEvent.click(screen.getByRole('button', { name: 'go-to-job-b' }));
+      await screen.findByText('job-b.pdf');
+
+      // Job A's request now resolves -- too late, the operator is on job B.
+      resolvePost({
+        data: {
+          data: {
+            success: true,
+            jobId: jobA,
+            originalAuditId: 'audit-1',
+            reauditId: 'audit-2',
+            fileName: 'file.pdf',
+            comparison: { resolved: [], remaining: [], regressions: [{ code: 'PDF-STALE-RACE-001', severity: 'serious', message: 'Stale job A response landed after navigating to job B' }] },
+            metrics: {
+              totalOriginal: 10, totalNew: 8, resolvedCount: 5, remainingCount: 2, regressionCount: 1, resolutionRate: 71,
+              criticalResolved: 0, criticalRemaining: 0,
+              severityBreakdown: {
+                critical: { resolved: 0, remaining: 0 }, serious: { resolved: 0, remaining: 0 },
+                moderate: { resolved: 0, remaining: 0 }, minor: { resolved: 0, remaining: 0 },
+              },
+            },
+          },
+        },
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      expect(within(screen.getByRole('dialog')).queryByText('Stale job A response landed after navigating to job B')).not.toBeInTheDocument();
+    });
+
     it('shows a disabled "Re-running…" state while the request is in flight, then re-enables', async () => {
       const mockResult = createMockAuditResult();
       mockApi.get.mockImplementation((url: string) => {
