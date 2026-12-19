@@ -697,7 +697,16 @@ export function IssueCard({
                 />
               ) : (
                 <p className="text-purple-700 leading-relaxed font-mono break-all">
-                  {aiSuggestion.value || aiSuggestion.guidance}
+                  {/* A row held on the manual review list while terminal
+                      'not-applicable' (e.g. a contrast fix withheld as a
+                      possible detection false positive) carries its reason
+                      in guidance, but may still carry a stale `value` left
+                      over from before the review was triggered (color-
+                      contrast-fix's own corrected-color string) -- guidance
+                      must win here, or the reason never surfaces. */}
+                  {aiSuggestion.status === 'not-applicable' && aiSuggestion.requiresManualReview && !aiSuggestion.manualReviewCompletedAt
+                    ? (aiSuggestion.guidance || aiSuggestion.value)
+                    : (aiSuggestion.value || aiSuggestion.guidance)}
                 </p>
               )}
               {aiSuggestion.rationale && (
@@ -749,7 +758,10 @@ export function IssueCard({
                   </div>
                 </div>
               )}
-              {aiSuggestion.status === 'not-applicable' && aiSuggestion.lastErrorReason && (
+              {/* Skipped when requiresManualReview is active: that case's
+                  lastErrorReason is the same text as guidance (already
+                  shown above), not a second, distinct reason. */}
+              {aiSuggestion.status === 'not-applicable' && aiSuggestion.lastErrorReason && !aiSuggestion.requiresManualReview && (
                 <p className="mt-1.5 pt-1.5 border-t border-purple-200/60 text-gray-600 leading-relaxed">
                   {aiSuggestion.lastErrorReason}
                 </p>
