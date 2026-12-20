@@ -81,11 +81,20 @@ interface RoundRegressionSection {
   fallback: ReturnType<typeof roundFallbackByCode> | null;
 }
 
+/** True only for a map with at least one entry -- an empty `{}` (as opposed
+ * to null/undefined) must count as "nothing", same as CodeBreakdownList's
+ * own formatCodeBreakdown, or a round whose backend-sent byCode map happens
+ * to be empty rather than absent would get a fallback section with a
+ * heading and disclaimer but no badges under it. */
+function hasByCodeEntries(byCode: Record<string, number> | null | undefined): boolean {
+  return !!byCode && Object.keys(byCode).length > 0;
+}
+
 /**
  * One section per round that actually has something to show -- a round with
- * no regressionDetailsJson of its own AND no per-code tallies (0 regressions
- * that round) is left out entirely rather than rendering an empty "Round N:"
- * heading.
+ * no regressionDetailsJson of its own AND no non-empty per-code tallies (0
+ * regressions that round) is left out entirely rather than rendering an
+ * empty "Round N:" heading.
  */
 function buildRoundSections(rounds: AutoModeRound[]): RoundRegressionSection[] {
   const sections: RoundRegressionSection[] = [];
@@ -95,7 +104,7 @@ function buildRoundSections(rounds: AutoModeRound[]): RoundRegressionSection[] {
       continue;
     }
     const fallback = roundFallbackByCode(r);
-    if (fallback.regressionsByCode != null || fallback.trueRegressionsByCode != null || fallback.newlyRevealedByCode != null) {
+    if (hasByCodeEntries(fallback.regressionsByCode) || hasByCodeEntries(fallback.trueRegressionsByCode) || hasByCodeEntries(fallback.newlyRevealedByCode)) {
       sections.push({ round: r.round, detail: null, fallback });
     }
   }

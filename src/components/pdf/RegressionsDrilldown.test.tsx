@@ -412,6 +412,20 @@ describe('RegressionsDrilldown', () => {
       expect(within(dialog).getByText('Round 2:')).toBeInTheDocument();
     });
 
+    it('skips a round whose byCode map is an empty object, not null, the same as one with no map at all (CodeRabbit #442)', () => {
+      const history = [reauditEvent({})];
+      const rounds = [
+        autoModeRound({ round: 1, regressionsByCode: {} }),
+        autoModeRound({ round: 2, regressionsByCode: { 'PDF-ALT-001': 2 } }),
+      ];
+
+      renderDrilldown({ remediationHistory: history, rounds });
+
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).queryByText('Round 1:')).not.toBeInTheDocument();
+      expect(within(dialog).getByText('Round 2:')).toBeInTheDocument();
+    });
+
     it('shows the empty state when none of several rounds has any regression detail or tally', () => {
       const history = [reauditEvent({})];
       const rounds = [
