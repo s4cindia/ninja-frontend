@@ -9,7 +9,7 @@ import { pdfAutoModeService } from '@/services/pdfAutoMode.service';
 import type { StartAutoModeOverrides } from '@/services/pdfAutoMode.service';
 import { pdfRemediationService } from '@/services/pdf-remediation.service';
 import { msBetween } from '@/utils/pdfPhaseStepper';
-import type { RemediationHistoryRun, RemediationHistoryEvent } from '@/types/pdf-remediation.types';
+import type { RegressionDetails, RemediationHistoryRun, RemediationHistoryEvent } from '@/types/pdf-remediation.types';
 import type { AutoModeStatusResponse, JobSettingsResponse, UpdateJobEpubSettingsBody, UpdateJobSettingsBody } from '@/types/pdfAutoMode.types';
 
 export type { StartAutoModeOverrides };
@@ -181,6 +181,15 @@ export interface AutoModeRound {
   newlyRevealedCount?: number | null;
   trueRegressionsByCode?: Record<string, number> | null;
   newlyRevealedByCode?: Record<string, number> | null;
+  /** This round's own page-level regression detail -- see RegressionDetails'
+   * own doc comment. Only ever populated on the reaudit event that closed
+   * this specific round, so (unlike regressionsByCode and friends above)
+   * there is no multi-round sum to take here: RegressionsDrilldown shows
+   * each round's own regressionDetailsJson under that round's own heading
+   * instead of merging rounds together. Null/undefined on a round recorded
+   * before the backend shipped this field, or whose own reaudit event
+   * didn't carry it. */
+  regressionDetailsJson?: RegressionDetails | null;
 }
 
 /**
@@ -246,6 +255,7 @@ export function useAutoModeRoundHistory(
             newlyRevealedCount: event.newlyRevealedCount ?? null,
             trueRegressionsByCode: event.trueRegressionsByCode ?? null,
             newlyRevealedByCode: event.newlyRevealedByCode ?? null,
+            regressionDetailsJson: event.regressionDetailsJson ?? null,
           });
           pendingApply = undefined;
         }

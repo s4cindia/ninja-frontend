@@ -2,8 +2,7 @@
  * RegressionsDrilldown (R02-F01)
  *
  * Makes the "N regressions" figure in PdfStatsCards' post-fix validation
- * line clickable instead of a dead end. Three data sources, in priority
- * order:
+ * line clickable instead of a dead end. Data sources, in priority order:
  *  1. The full comparison a manual reaudit (Re-run Audit button, or
  *     VerifyManualFixesCard's Upload Fixed PDF) already returns in its own
  *     response -- no backend change needed, PdfAuditResultsPage was just
@@ -11,17 +10,19 @@
  *     since it was captured -- once a later reaudit (manual or Auto Mode)
  *     lands, this snapshot is stale even if its aggregate counts happen to
  *     coincide with the newer one's.
- *  2. regressionDetailsJson on the latest event, once the backend ships it
- *     (proposed shape, not live yet) -- only when there's at most one round
- *     in scope (see rounds below), since a single event can't represent a
- *     multi-round aggregate.
- *  3. The per-code tallies (regressionsByCode/trueRegressionsByCode/
- *     newlyRevealedByCode), as a fallback when neither of the above is
- *     available -- aggregated across every one of the current run's Auto
- *     Mode rounds when there are any, matching the scope PdfStatsCards
- *     itself sums into the displayed count (otherwise this would silently
- *     show only the latest round's regressions under a count that includes
- *     every round's).
+ *  2. For a multi-round Auto Mode run (more than one round in scope), each
+ *     round's OWN regressionDetailsJson (carried on AutoModeRound -- see its
+ *     own doc comment), grouped under that round's own "Round N:" heading
+ *     (buildRoundSections below). A round with no detail of its own falls
+ *     back to that SAME round's per-code tallies instead of being dropped or
+ *     merged into a different round's numbers -- a single event's detail
+ *     can only ever describe the one round that produced it, so rounds are
+ *     never pooled here the way priority 3 below pools the whole run.
+ *  3. Otherwise (zero or one round in scope): regressionDetailsJson on the
+ *     latest event, when present, or else the per-code tallies
+ *     (regressionsByCode/trueRegressionsByCode/newlyRevealedByCode)
+ *     aggregated across every one of the current run's Auto Mode rounds,
+ *     matching the scope PdfStatsCards itself sums into the displayed count.
  */
 import { useMemo } from 'react';
 import { XCircle, AlertTriangle } from 'lucide-react';
@@ -31,8 +32,9 @@ import { Button } from '@/components/ui/Button';
 import { IssueRow } from './ReauditComparison';
 import { CodeBreakdownList } from './AutoModeRoundHistory';
 import { flattenEvents } from '@/utils/pdfPhaseStepper';
+import { roundHasRegressionSplit } from '@/utils/autoModeRoundSummary';
 import type { AutoModeRound } from '@/hooks/useAutoMode';
-import type { RemediationHistoryRun, ReauditComparisonResult, RegressionDetailItem } from '@/types/pdf-remediation.types';
+import type { RemediationHistoryRun, ReauditComparisonResult, RegressionDetailItem, RegressionDetails } from '@/types/pdf-remediation.types';
 
 function latestCompletedReaudit(runs: RemediationHistoryRun[]) {
   return flattenEvents(runs)
@@ -52,6 +54,52 @@ function mergeByCode(records: (Record<string, number> | null | undefined)[]): Re
     }
   }
   return any ? merged : null;
+}
+
+/** This round's own per-code fallback -- same split-vs-flat choice
+ * CodeBreakdownList's callers already make per round in AutoModeRoundHistory
+ * (roundHasRegressionSplit), just reused here one round at a time instead of
+ * merged across the whole run. */
+function roundFallbackByCode(round: AutoModeRound) {
+  if (roundHasRegressionSplit(round)) {
+    return {
+      regressionsByCode: null as Record<string, number> | null,
+      trueRegressionsByCode: round.trueRegressionsByCode ?? null,
+      newlyRevealedByCode: round.newlyRevealedByCode ?? null,
+    };
+  }
+  return {
+    regressionsByCode: round.regressionsByCode ?? null,
+    trueRegressionsByCode: null as Record<string, number> | null,
+    newlyRevealedByCode: null as Record<string, number> | null,
+  };
+}
+
+interface RoundRegressionSection {
+  round: number;
+  detail: RegressionDetails | null;
+  fallback: ReturnType<typeof roundFallbackByCode> | null;
+}
+
+/**
+ * One section per round that actually has something to show -- a round with
+ * no regressionDetailsJson of its own AND no per-code tallies (0 regressions
+ * that round) is left out entirely rather than rendering an empty "Round N:"
+ * heading.
+ */
+function buildRoundSections(rounds: AutoModeRound[]): RoundRegressionSection[] {
+  const sections: RoundRegressionSection[] = [];
+  for (const r of rounds) {
+    if (r.regressionDetailsJson && r.regressionDetailsJson.regressions.length > 0) {
+      sections.push({ round: r.round, detail: r.regressionDetailsJson, fallback: null });
+      continue;
+    }
+    const fallback = roundFallbackByCode(r);
+    if (fallback.regressionsByCode != null || fallback.trueRegressionsByCode != null || fallback.newlyRevealedByCode != null) {
+      sections.push({ round: r.round, detail: null, fallback });
+    }
+  }
+  return sections;
 }
 
 function DetailItemRow({ item }: { item: RegressionDetailItem }) {
@@ -116,11 +164,18 @@ export function RegressionsDrilldown({
     || !manualReauditDetailCapturedAt
     || manualReauditDetailCapturedAt.localeCompare(latestEvent.completedAt) >= 0);
 
-  // A single event's regressionDetailsJson can only represent one round --
-  // once there's more than one round in scope, fall through to the
-  // aggregated tallies below instead of showing just the latest round's
-  // itemized detail under a count that covers every round.
+  // Only reached for 0 or 1 round in scope -- a multi-round run renders
+  // roundSections below instead (see this file's own doc comment, priority
+  // 2 vs 3). A single event's regressionDetailsJson can only represent one
+  // round, which is exactly what "at most one round in scope" means here.
   const details = rounds.length <= 1 ? latestEvent?.regressionDetailsJson : undefined;
+
+  // Per-round detail, grouped under each round's own "Round N:" heading --
+  // only meaningful once there's more than one round to tell apart.
+  const roundSections = useMemo(
+    () => (rounds.length > 1 ? buildRoundSections(rounds) : []),
+    [rounds]
+  );
 
   // A round recorded before the newly-found/reappeared split existed only
   // ever has the flat regressionsByCode (see AutoModeRound's own doc
@@ -173,6 +228,42 @@ export function RegressionsDrilldown({
             manualReauditDetail!.comparison.regressions.map((issue, i) => (
               <IssueRow key={i} issue={issue} status="regression" />
             ))
+          ) : rounds.length > 1 ? (
+            roundSections.length > 0 ? (
+              roundSections.map(section => (
+                <div key={section.round} className="space-y-1.5">
+                  <p className="text-xs font-medium text-gray-700">Round {section.round}:</p>
+                  {section.detail ? (
+                    <>
+                      {section.detail.regressions.map((item, i) => (
+                        <DetailItemRow key={i} item={item} />
+                      ))}
+                      {section.detail.truncated && (
+                        <p className="text-xs text-gray-400 pt-1">
+                          Showing {section.detail.regressions.length} of {section.detail.totalRegressions} regressions.
+                        </p>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs text-gray-500">
+                        Page-level detail isn't available for this round — showing issue-code counts only.
+                      </p>
+                      {(section.fallback!.newlyRevealedByCode != null || section.fallback!.trueRegressionsByCode != null) ? (
+                        <>
+                          <CodeBreakdownList label="Newly found" byCode={section.fallback!.newlyRevealedByCode} badgeVariant="default" />
+                          <CodeBreakdownList label="Reappeared" byCode={section.fallback!.trueRegressionsByCode} badgeVariant="warning" />
+                        </>
+                      ) : (
+                        <CodeBreakdownList label="Regressions" byCode={section.fallback!.regressionsByCode} badgeVariant="warning" />
+                      )}
+                    </>
+                  )}
+                </div>
+              ))
+            ) : (
+              <p className="text-sm text-gray-400 text-center py-8">No regression detail is available for this job.</p>
+            )
           ) : details && details.regressions.length > 0 ? (
             <>
               {details.regressions.map((item, i) => (
