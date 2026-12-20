@@ -99,6 +99,7 @@ describe('useAutoModeRoundHistory', () => {
         newlyRevealedCount: null,
         trueRegressionsByCode: null,
         newlyRevealedByCode: null,
+        regressionDetailsJson: null,
       },
     ]);
   });
@@ -145,6 +146,32 @@ describe('useAutoModeRoundHistory', () => {
     expect(result.current.data?.[0].newlyRevealedCount).toBe(3);
     expect(result.current.data?.[0].trueRegressionsByCode).toEqual({ 'SYNTH-LINK-NO-TEXT': 1 });
     expect(result.current.data?.[0].newlyRevealedByCode).toEqual({ 'SYNTH-TABLE-MISSING-SUMMARY': 3 });
+  });
+
+  it('passes regressionDetailsJson through from the round\'s own reaudit event, so RegressionsDrilldown can show this round\'s itemized detail even once other rounds have joined it', async () => {
+    mockService.getRemediationHistory.mockResolvedValue([
+      run(1, [
+        event({ action: 'apply_fixes', source: 'auto_loop', appliedCount: 5, failedCount: 0 }),
+        event({
+          action: 'reaudit', source: 'auto_loop', resolvedCount: 3, remainingCount: 0, regressionCount: 1, resolutionRate: 100,
+          regressionDetailsJson: {
+            regressions: [{ code: 'SYNTH-LINK-NO-TEXT', message: 'Link has no text', kind: 'newly_revealed' }],
+            totalRegressions: 1,
+            truncated: false,
+          },
+        }),
+      ]),
+    ]);
+
+    const { result } = renderRoundHistory({ enabled: true, isRunning: false, completedRounds: 1 }, 'job-1');
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(result.current.data?.[0].regressionDetailsJson).toEqual({
+      regressions: [{ code: 'SYNTH-LINK-NO-TEXT', message: 'Link has no text', kind: 'newly_revealed' }],
+      totalRegressions: 1,
+      truncated: false,
+    });
   });
 
   it('treats a missing trueRegressionCount/newlyRevealedCount as null, not 0 (older rounds recorded before the split existed)', async () => {
