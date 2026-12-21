@@ -201,6 +201,11 @@ function FigureEditRow({
             : null;
 
   const isDirty = shortChanged || longChanged;
+  // An AI-drafted long description that hasn't been written to /Alt yet --
+  // the textarea is seeded straight from it, so isDirty is false even
+  // though saving would still change the PDF.
+  const isUnsavedAiDraft =
+    !isDirty && figure.hasLongDescription && figure.longDescriptionSource === 'ai' && !figure.altIsLongDescription;
   const noteId = `short-alt-note-${figure.ref}`;
 
   const handleSave = async () => {
@@ -341,10 +346,10 @@ function FigureEditRow({
               variant="primary"
               size="sm"
               onClick={handleSave}
-              disabled={disabled || saving || !isDirty || !!validationError}
-              className={cn(!isDirty && 'opacity-50')}
+              disabled={disabled || saving || (!isDirty && !isUnsavedAiDraft) || !!validationError}
+              className={cn(!isDirty && !isUnsavedAiDraft && 'opacity-50')}
             >
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Save'}
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : isUnsavedAiDraft ? 'Accept draft' : 'Save'}
             </Button>
           )}
         </div>
