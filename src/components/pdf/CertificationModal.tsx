@@ -32,7 +32,7 @@ import {
   type JobCertification,
 } from '@/services/certification.service';
 import { acrobatReportService, type JobExternalAcrobatReport } from '@/services/acrobat-report.service';
-import { getJobExternalPacReport, type JobExternalPacReport } from '@/services/pac-report.service';
+import { getJobExternalPacReport, pacCountsState, type JobExternalPacReport } from '@/services/pac-report.service';
 
 const MIN_REASON = 5;
 
@@ -52,7 +52,7 @@ const NO_ATTESTATIONS: CertificationAttestations = {
 
 const formatDate = (iso: string) => new Date(iso).toLocaleString();
 
-type EvidenceStatus = 'missing' | 'not-bound' | 'stale' | 'ok';
+type EvidenceStatus = 'missing' | 'not-bound' | 'stale' | 'counts-unread' | 'ok';
 
 /** Whether a report can serve as evidence for the PDF as it is now. */
 function evidenceStatus(
@@ -65,10 +65,21 @@ function evidenceStatus(
   return 'ok';
 }
 
+/**
+ * The PAC report is evidence only when its counts were read from the file:
+ * missing counts are never shown as, or certified on, zeros.
+ */
+function pacEvidenceStatus(pac: JobExternalPacReport | null, currentSha256: string | null): EvidenceStatus {
+  const status = evidenceStatus(pac, currentSha256);
+  if (status === 'ok' && pac && !pacCountsState(pac).readable) return 'counts-unread';
+  return status;
+}
+
 const STATUS_TEXT: Record<EvidenceStatus, string> = {
   missing: 'Not uploaded.',
   'not-bound': 'Uploaded before this job had a remediated PDF; upload it again.',
   stale: 'Made against an earlier version of the remediated PDF; re-run the check and upload a fresh report.',
+  'counts-unread': "Couldn't read counts from this report. Upload PAC's PDF/UA report (the PDF PAC exports) again.",
   ok: 'Matches the current remediated PDF.',
 };
 
@@ -592,7 +603,7 @@ export function CertificationModal({ isOpen, onClose, jobId, onOpenAcrobatReport
   } else if (state) {
     const current = state.currentRemediatedSha256;
     const acrobatStatus = evidenceStatus(acrobat, current);
-    const pacStatus = evidenceStatus(pac, current);
+    const pacStatus = pacEvidenceStatus(pac, current);
     const evidenceReady = current !== null && acrobatStatus === 'ok' && pacStatus === 'ok';
 
     body = (
@@ -616,9 +627,9 @@ export function CertificationModal({ isOpen, onClose, jobId, onOpenAcrobatReport
                 onOpen={onOpenAcrobatReport}
               />
               <EvidenceRow
-                title="PAC report"
+                title="PAC PDF/UA report"
                 status={pacStatus}
-                detail={pac ? `Failed ${pac.fail ?? '--'} (occurrences) · Passed ${pac.pass ?? '--'}` : undefined}
+                detail={pac && pacCountsState(pac).readable ? `Failed ${pac.fail ?? '--'} (occurrences) · Passed ${pac.pass ?? '--'}` : undefined}
                 onOpen={onOpenPacReport}
               />
             </ul>

@@ -28,6 +28,11 @@ import {
   uploadJobExternalPacReportFile,
   confirmJobExternalPacReportUpload,
   deleteJobExternalPacReport,
+  getJobPacWcagReport,
+  uploadJobPacWcagReportFile,
+  confirmJobPacWcagReportUpload,
+  deleteJobPacWcagReport,
+  pacCountsState,
 } from '../../services/pac-report.service';
 import type {
   PacReport,
@@ -38,11 +43,12 @@ import type {
   Axes4QuotaStatus,
   Axes4Failure,
   JobExternalPacReport,
-  JobExternalPacReportSummary,
+  JobExternalPacWcagReport,
+  PacWcagGuidelineCount,
+  PacCountsStatus,
 } from '../../services/pac-report.service';
 import { SourceBadge } from '../audit';
-import { PacCategoryEntryGrid, PacCategoryBreakdown } from '../shared/PacCategoryForm';
-import { sumPacCategoryFailed, sumPacCategoryPassed, emptyPacCategoryDraft, parsePacCategoryDraft } from '../../types/pacCategories';
+import { PacCategoryBreakdown } from '../shared/PacCategoryForm';
 
 // ─── Status helpers ───────────────────────────────────────────────────────────
 
@@ -290,6 +296,7 @@ function ExternalPacReportPanel({
   onUpload,
   onDelete,
   onRefreshDownload,
+  wcag,
 }: {
   report: JobExternalPacReport | null;
   isLoading: boolean;
@@ -298,12 +305,128 @@ function ExternalPacReportPanel({
   isUploading: boolean;
   isDeleting: boolean;
   uploadError: string | null;
-  onUpload: (file: File, summary: JobExternalPacReportSummary) => void;
+  onUpload: (file: File) => void;
   onDelete: () => void;
   onRefreshDownload: () => Promise<string | null>;
+  wcag: WcagSlotProps;
+}) {
+  return (
+    <div className="space-y-6">
+      <section aria-label="PAC PDF/UA report">
+        <h3 className="text-sm font-semibold text-gray-700 mb-1">PDF/UA report (required for certification)</h3>
+        <p className="text-xs text-gray-400 mb-3">
+          Upload the PDF report PAC exports for PDF/UA. Its counts are read from the file.
+        </p>
+        <PacReportSlot
+          idPrefix="job-external-pac-report"
+          noun="PAC PDF/UA report"
+          report={report}
+          isLoading={isLoading}
+          error={error}
+          isOwner={isOwner}
+          isUploading={isUploading}
+          isDeleting={isDeleting}
+          uploadError={uploadError}
+          onUpload={onUpload}
+          onDelete={onDelete}
+          onRefreshDownload={onRefreshDownload}
+          renderCounts={(r) => (r.categories && r.categories.length > 0 ? <PacCategoryBreakdown categories={r.categories} /> : null)}
+        />
+      </section>
+      <section aria-label="PAC WCAG report">
+        <h3 className="text-sm font-semibold text-gray-700 mb-1">WCAG report (optional)</h3>
+        <p className="text-xs text-gray-400 mb-3">
+          PAC's WCAG report, shown for reference with its failures. It is not certification evidence.
+        </p>
+        <PacReportSlot
+          idPrefix="job-external-pac-wcag-report"
+          noun="PAC WCAG report"
+          isOwner={isOwner}
+          {...wcag}
+          renderCounts={(r) => (r.guidelines ? <PacWcagBreakdown guidelines={r.guidelines} /> : null)}
+        />
+      </section>
+    </div>
+  );
+}
+
+interface WcagSlotProps {
+  report: JobExternalPacWcagReport | null;
+  isLoading: boolean;
+  error: string | null;
+  isUploading: boolean;
+  isDeleting: boolean;
+  uploadError: string | null;
+  onUpload: (file: File) => void;
+  onDelete: () => void;
+  onRefreshDownload: () => Promise<string | null>;
+}
+
+/** WCAG guideline rows; failed rows are highlighted. */
+function PacWcagBreakdown({ guidelines }: { guidelines: PacWcagGuidelineCount[] }) {
+  const failing = guidelines.filter((g) => g.failed > 0);
+  return (
+    <div className="mb-4">
+      <p className={`text-sm mb-2 ${failing.length > 0 ? 'text-red-700 font-medium' : 'text-gray-600'}`}>
+        {failing.length > 0
+          ? `Failed in ${failing.length} guideline${failing.length === 1 ? '' : 's'}: ${failing.map((g) => `${g.id} (${g.failed})`).join(', ')}`
+          : 'No failures.'}
+      </p>
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="text-gray-500 text-left">
+            <th className="font-medium py-1">Guideline</th>
+            <th className="font-medium py-1 text-right">Passed</th>
+            <th className="font-medium py-1 text-right">Warned</th>
+            <th className="font-medium py-1 text-right">Failed</th>
+          </tr>
+        </thead>
+        <tbody>
+          {guidelines.map((g) => (
+            <tr key={g.id} className={g.failed > 0 ? 'bg-red-50 text-red-800' : 'text-gray-700'}>
+              <td className="py-0.5">{g.id}</td>
+              <td className="py-0.5 text-right tabular-nums">{g.passed}</td>
+              <td className="py-0.5 text-right tabular-nums">{g.warned}</td>
+              <td className="py-0.5 text-right tabular-nums">{g.failed}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** One upload slot: shows the report (counts read from the file, or why they couldn't be), or the upload form. */
+function PacReportSlot<R extends { originalFileName: string; downloadUrl: string; countsStatus?: PacCountsStatus | null; countsError?: string | null }>({
+  idPrefix,
+  noun,
+  report,
+  isLoading,
+  error,
+  isOwner,
+  isUploading,
+  isDeleting,
+  uploadError,
+  onUpload,
+  onDelete,
+  onRefreshDownload,
+  renderCounts,
+}: {
+  idPrefix: string;
+  noun: string;
+  report: R | null;
+  isLoading: boolean;
+  error: string | null;
+  isOwner: boolean;
+  isUploading: boolean;
+  isDeleting: boolean;
+  uploadError: string | null;
+  onUpload: (file: File) => void;
+  onDelete: () => void;
+  onRefreshDownload: () => Promise<string | null>;
+  renderCounts: (r: R) => React.ReactNode;
 }) {
   const [file, setFile] = useState<File | null>(null);
-  const [draft, setDraft] = useState(emptyPacCategoryDraft);
   const [formError, setFormError] = useState<string | null>(null);
   const [isRefreshingDownload, setIsRefreshingDownload] = useState(false);
 
@@ -322,56 +445,30 @@ function ExternalPacReportPanel({
   const handleUpload = () => {
     setFormError(null);
     if (!file) {
-      setFormError('Choose a PAC report file first.');
+      setFormError(`Choose the ${noun} file first.`);
       return;
     }
-
-    const parsed = parsePacCategoryDraft(draft);
-    if ('error' in parsed) {
-      setFormError(parsed.error);
-      return;
-    }
-
-    const summary: JobExternalPacReportSummary = {
-      categories: parsed.categories,
-      // Computed from the category rows, not hand-typed -- the only number
-      // certification's PAC_FAIL_COUNT_MISSING check reads.
-      fail: sumPacCategoryFailed(parsed.categories),
-      pass: sumPacCategoryPassed(parsed.categories),
-    };
-    onUpload(file, summary);
+    onUpload(file);
   };
 
   if (isLoading) {
-    return <p className="text-sm text-gray-400 py-8 text-center">Loading…</p>;
+    return <p className="text-sm text-gray-400 py-4 text-center">Loading…</p>;
   }
 
   if (error) {
-    return <div className="py-8 text-center text-red-600 text-sm">{error}</div>;
+    return <div className="py-4 text-center text-red-600 text-sm">{error}</div>;
   }
 
   if (report) {
+    const counts = pacCountsState(report);
     return (
       <div>
-        <p className="text-xs text-gray-400 mb-4">{report.originalFileName}</p>
-        {report.categories && report.categories.length > 0 ? (
-          <PacCategoryBreakdown categories={report.categories} />
+        <p className="text-xs text-gray-400 mb-3">{report.originalFileName}</p>
+        {counts.readable ? (
+          renderCounts(report)
         ) : (
-          // Old flat record, uploaded before the category breakdown existed
-          // -- still readable, just display-only.
-          <div className="grid grid-cols-5 gap-3 mb-4">
-            {[
-              { label: 'Pass', value: report.pass },
-              { label: 'Fail', value: report.fail },
-              { label: 'Untested', value: report.untested },
-              { label: 'Human Required', value: report.humanRequired },
-              { label: 'Not Applicable', value: report.notApplicable },
-            ].map((c) => (
-              <div key={c.label} className="text-center">
-                <p className="text-lg font-bold tabular-nums text-gray-800">{c.value ?? '--'}</p>
-                <p className="text-xs text-gray-400 mt-1">{c.label}</p>
-              </div>
-            ))}
+          <div role="alert" className="mb-4 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+            {counts.message}
           </div>
         )}
         <div className="flex items-center gap-4">
@@ -398,40 +495,37 @@ function ExternalPacReportPanel({
   }
 
   if (!isOwner) {
-    return <p className="text-sm text-gray-400 py-8 text-center">No external PAC report has been uploaded for this job.</p>;
+    return <p className="text-sm text-gray-400 py-4 text-center">No {noun} has been uploaded for this job.</p>;
   }
 
   return (
     <div>
-      <p className="text-xs text-gray-400 mb-4">
-        Upload the real PAC-tool export for this document and enter its per-category counts — there's no automated parser, so these are hand-entered.
-      </p>
-      <div className="mb-4">
-        <label htmlFor="job-external-pac-report-file" className="block text-xs font-medium text-gray-600 mb-1">PAC Report File</label>
+      <div className="mb-3">
+        <label htmlFor={`${idPrefix}-file`} className="block text-xs font-medium text-gray-600 mb-1">{noun} (PDF)</label>
         <input
-          id="job-external-pac-report-file"
+          id={`${idPrefix}-file`}
           type="file"
+          accept="application/pdf,.pdf"
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
           className="block w-full text-sm text-gray-600 file:mr-3 file:py-1 file:px-2 file:rounded file:border file:border-gray-300 file:text-xs file:bg-white hover:file:bg-gray-50"
         />
       </div>
-      <PacCategoryEntryGrid
-        idPrefix="job-external-pac-report"
-        draft={draft}
-        onChange={(key, field, value) => setDraft((prev) => ({ ...prev, [key]: { ...prev[key], [field]: value } }))}
-      />
       {(formError || uploadError) && <p className="text-sm text-red-600 mb-3">{formError || uploadError}</p>}
-      <Button
-        variant="outline"
-        size="sm"
-        onClick={handleUpload}
-        disabled={isUploading}
-      >
+      <Button variant="outline" size="sm" onClick={handleUpload} disabled={isUploading}>
         {isUploading && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
-        Upload PAC Report
+        Upload {noun}
       </Button>
     </div>
   );
+}
+
+/** The backend's own message (e.g. which PAC report belongs in a slot), else a fallback. */
+function uploadErrorMessage(err: unknown, fallback: string): string {
+  if (axios.isAxiosError(err)) {
+    const msg = (err.response?.data as { error?: { message?: string } } | undefined)?.error?.message;
+    if (msg) return msg;
+  }
+  return err instanceof Error ? err.message : fallback;
 }
 
 // ─── Modal ────────────────────────────────────────────────────────────────────
@@ -566,23 +660,75 @@ export function PacReportModal({ isOpen, onClose, jobId, onGenerated, isOwner = 
     return () => { cancelled = true; };
   }, [isOpen, jobId]);
 
-  const handleUploadExternal = async (file: File, summary: JobExternalPacReportSummary) => {
+  const handleUploadExternal = async (file: File) => {
     setIsUploadingExternal(true);
     setExternalUploadError(null);
     try {
       const { uploadId } = await uploadJobExternalPacReportFile(jobId, file);
+      // No counts are sent: the backend reads them from the file.
       const report = await confirmJobExternalPacReportUpload(jobId, {
         ...(uploadId ? { uploadId } : {}),
         originalFileName: file.name,
         mimeType: file.type || 'application/pdf',
-        summary,
       });
       setExternalReport(report);
     } catch (err) {
-      setExternalUploadError(err instanceof Error ? err.message : 'Failed to upload External PAC Report — please retry.');
+      setExternalUploadError(uploadErrorMessage(err, 'Failed to upload the PAC PDF/UA report — please retry.'));
     } finally {
       setIsUploadingExternal(false);
     }
+  };
+
+  // The optional WCAG report: same lifted-state reasoning as above.
+  const [wcagReport, setWcagReport] = useState<JobExternalPacWcagReport | null>(null);
+  const [isWcagLoading, setIsWcagLoading] = useState(false);
+  const [wcagError, setWcagError] = useState<string | null>(null);
+  const [isUploadingWcag, setIsUploadingWcag] = useState(false);
+  const [wcagUploadError, setWcagUploadError] = useState<string | null>(null);
+  const [isDeletingWcag, setIsDeletingWcag] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !jobId) return;
+    let cancelled = false;
+    setIsWcagLoading(true);
+    setWcagError(null);
+    getJobPacWcagReport(jobId)
+      .then((r) => { if (!cancelled) setWcagReport(r); })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setWcagError(err instanceof Error ? err.message : 'Failed to load the PAC WCAG report');
+      })
+      .finally(() => { if (!cancelled) setIsWcagLoading(false); });
+    return () => { cancelled = true; };
+  }, [isOpen, jobId]);
+
+  const handleUploadWcag = async (file: File) => {
+    setIsUploadingWcag(true);
+    setWcagUploadError(null);
+    try {
+      const { uploadId } = await uploadJobPacWcagReportFile(jobId, file);
+      setWcagReport(await confirmJobPacWcagReportUpload(jobId, { uploadId, originalFileName: file.name, mimeType: file.type || 'application/pdf' }));
+    } catch (err) {
+      setWcagUploadError(uploadErrorMessage(err, 'Failed to upload the PAC WCAG report — please retry.'));
+    } finally {
+      setIsUploadingWcag(false);
+    }
+  };
+
+  const handleDeleteWcag = async () => {
+    setIsDeletingWcag(true);
+    try {
+      await deleteJobPacWcagReport(jobId);
+      setWcagReport(null);
+    } finally {
+      setIsDeletingWcag(false);
+    }
+  };
+
+  const handleRefreshWcagDownload = async (): Promise<string | null> => {
+    const fresh = await getJobPacWcagReport(jobId);
+    setWcagReport(fresh);
+    return fresh?.downloadUrl ?? null;
   };
 
   const handleDeleteExternal = async () => {
@@ -680,6 +826,17 @@ export function PacReportModal({ isOpen, onClose, jobId, onGenerated, isOwner = 
                 onUpload={handleUploadExternal}
                 onDelete={handleDeleteExternal}
                 onRefreshDownload={handleRefreshExternalDownload}
+                wcag={{
+                  report: wcagReport,
+                  isLoading: isWcagLoading,
+                  error: wcagError,
+                  isUploading: isUploadingWcag,
+                  isDeleting: isDeletingWcag,
+                  uploadError: wcagUploadError,
+                  onUpload: handleUploadWcag,
+                  onDelete: handleDeleteWcag,
+                  onRefreshDownload: handleRefreshWcagDownload,
+                }}
               />
             </TabsContent>
           </Tabs>
