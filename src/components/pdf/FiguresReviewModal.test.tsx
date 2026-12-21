@@ -381,7 +381,7 @@ describe('FiguresReviewModal', () => {
     }));
   });
 
-  it('returns to the normal disabled Save once a refetch reflects the accepted draft', async () => {
+  it('returns to the normal disabled state once a refetch reflects the accepted draft', async () => {
     const draftFigure = createFigure({ longDescription: LONG, longDescriptionSource: 'ai', hasLongDescription: true });
     mockUseFigures.mockReturnValue({ data: [draftFigure], isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
     const { rerender } = render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
@@ -389,13 +389,17 @@ describe('FiguresReviewModal', () => {
     expect(screen.getByRole('button', { name: 'Accept draft' })).not.toBeDisabled();
 
     // Simulates the GET /figures refetch after the draft is written to /Alt --
-    // no longer an unsaved AI draft once the backend reflects the save.
-    const savedFigure = { ...draftFigure, pdfAlt: LONG, longDescriptionSource: null };
+    // /Alt now holds the long description, so altIsLongDescription flips to
+    // true (same saved-data contract describedFigure() relies on elsewhere
+    // in this file), which also routes the row to the "Add short alt" Save,
+    // not a plain "Save".
+    const savedFigure = { ...draftFigure, pdfAlt: LONG, altIsLongDescription: true };
     mockUseFigures.mockReturnValue({ data: [savedFigure], isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
     rerender(<FiguresReviewModal {...defaultProps} />);
 
-    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add short alt' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Accept draft' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 
   it('never shows "Accept draft" for an already-saved long description', async () => {
