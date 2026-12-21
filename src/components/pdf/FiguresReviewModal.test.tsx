@@ -363,4 +363,53 @@ describe('FiguresReviewModal', () => {
     expect(screen.getByText(/Drafted by AI\. The PDF's alt text \(\/Alt\) is not this long description/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /short alt/ })).not.toBeInTheDocument();
   });
+
+  // ─── "Accept draft" for an unsaved AI long-description draft ───
+
+  it('shows an enabled "Accept draft" for an unsaved AI draft, and saves exactly the drafted text', async () => {
+    mockMutateAsync.mockResolvedValue({});
+    const figure = createFigure({ longDescription: LONG, longDescriptionSource: 'ai', hasLongDescription: true });
+    await showAll([figure]);
+
+    const button = screen.getByRole('button', { name: 'Accept draft' });
+    expect(button).not.toBeDisabled();
+    await userEvent.click(button);
+
+    await waitFor(() => expect(mockMutateAsync).toHaveBeenCalledWith({
+      ref: figure.ref,
+      payload: { alt: figure.alt, longDescription: LONG },
+    }));
+  });
+
+  it('returns to the normal disabled Save once a refetch reflects the accepted draft', async () => {
+    const draftFigure = createFigure({ longDescription: LONG, longDescriptionSource: 'ai', hasLongDescription: true });
+    mockUseFigures.mockReturnValue({ data: [draftFigure], isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+    const { rerender } = render(<FiguresReviewModal {...defaultProps} />, { wrapper: createWrapper() });
+    await userEvent.click(screen.getByRole('button', { name: /^All/ }));
+    expect(screen.getByRole('button', { name: 'Accept draft' })).not.toBeDisabled();
+
+    // Simulates the GET /figures refetch after the draft is written to /Alt --
+    // no longer an unsaved AI draft once the backend reflects the save.
+    const savedFigure = { ...draftFigure, pdfAlt: LONG, longDescriptionSource: null };
+    mockUseFigures.mockReturnValue({ data: [savedFigure], isLoading: false, isError: false, error: null } as unknown as ReturnType<typeof useFigures>);
+    rerender(<FiguresReviewModal {...defaultProps} />);
+
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Accept draft' })).not.toBeInTheDocument();
+  });
+
+  it('never shows "Accept draft" for an already-saved long description', async () => {
+    await showAll([describedFigure()]);
+    expect(screen.queryByRole('button', { name: 'Accept draft' })).not.toBeInTheDocument();
+  });
+
+  it('shows the normal "Save" once the AI draft itself is edited', async () => {
+    const figure = createFigure({ longDescription: LONG, longDescriptionSource: 'ai', hasLongDescription: true });
+    await showAll([figure]);
+
+    await userEvent.type(screen.getByLabelText('Long description'), ' More.');
+
+    expect(screen.queryByRole('button', { name: 'Accept draft' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
+  });
 });
