@@ -1560,6 +1560,30 @@ export const PdfAuditResultsPage: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const [isDownloadingHistory, setIsDownloadingHistory] = useState(false);
+  const handleDownloadRemediationHistory = async () => {
+    if (!jobId) return;
+    setIsDownloadingHistory(true);
+    try {
+      const result = await refetchRemediationHistory();
+      if (result.error) throw result.error;
+      const blob = new Blob([JSON.stringify(result.data ?? [], null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${jobId}-remediation-history.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success('Download started');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setIsDownloadingHistory(false);
+    }
+  };
+
   const handleReturnToUpload = () => {
     navigate('/pdf');
   };
@@ -1816,6 +1840,16 @@ export const PdfAuditResultsPage: React.FC = () => {
             >
               <Download className="h-4 w-4 mr-1" />
               Download Report
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleDownloadRemediationHistory}
+              disabled={isDownloadingHistory}
+            >
+              {isDownloadingHistory
+                ? <><Loader2 className="h-4 w-4 mr-1 animate-spin" />Downloading…</>
+                : <><Download className="h-4 w-4 mr-1" />Download remediation history (JSON)</>}
             </Button>
             {(hasRemediatedFile || Array.from(aiSuggestions.values()).some(s => s.status === 'applied')) && (
               <Button
