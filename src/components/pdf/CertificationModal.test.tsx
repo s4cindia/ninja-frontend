@@ -21,7 +21,10 @@ vi.mock('@/services/acrobat-report.service', async () => {
   const actual = await vi.importActual<typeof import('@/services/acrobat-report.service')>('@/services/acrobat-report.service');
   return { ...actual, acrobatReportService: { getAcrobatReport: vi.fn() } };
 });
-vi.mock('@/services/pac-report.service', () => ({ getJobExternalPacReport: vi.fn() }));
+vi.mock('@/services/pac-report.service', async () => {
+  const actual = await vi.importActual<typeof import('@/services/pac-report.service')>('@/services/pac-report.service');
+  return { ...actual, getJobExternalPacReport: vi.fn() };
+});
 
 const cert = vi.mocked(certificationService);
 const acrobatSvc = vi.mocked(acrobatReportService);
@@ -48,7 +51,7 @@ function acrobat(over: Partial<JobExternalAcrobatReport> = {}): JobExternalAcrob
 function pac(over: Partial<JobExternalPacReport> = {}): JobExternalPacReport {
   return {
     id: 'p-1', jobId: 'job-1', s3Key: 'k', originalFileName: 'synthetic-pac.pdf', mimeType: 'application/pdf', size: 1,
-    pass: 100, fail: 3, untested: 0, humanRequired: 0, notApplicable: 0, remediatedSha256: SHA,
+    pass: 100, fail: 3, untested: 0, humanRequired: 0, notApplicable: 0, remediatedSha256: SHA, countsStatus: 'parsed',
     uploadedById: 'u-1', createdAt: '2026-11-28T00:00:00Z', downloadUrl: 'https://s3.example/p.pdf',
     ...over,
   };
@@ -209,6 +212,25 @@ describe('CertificationModal', () => {
     expect(onOpenAcrobatReport).toHaveBeenCalled();
   });
 
+  it("holds the form back when the PAC report's counts couldn't be read, and shows no zeros", async () => {
+    load(state(), acrobat(), pac({ countsStatus: 'unreadable', countsError: 'no-counts-table', fail: null, pass: null }));
+    renderModal();
+
+    expect(await screen.findByText("Couldn't read counts from this report. Upload PAC's PDF/UA report (the PDF PAC exports) again.")).toBeInTheDocument();
+    expect(screen.queryByText(/Failed 0/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Certify PDF' })).not.toBeInTheDocument();
+    expect(screen.getByText('Upload both reports for the current remediated PDF to certify it.')).toBeInTheDocument();
+  });
+
+  it('never certifies on a PAC report uploaded before counts were read from the file', async () => {
+    load(state(), acrobat(), pac({ countsStatus: undefined, fail: 0, pass: 0 }));
+    renderModal();
+
+    expect(await screen.findByText("Couldn't read counts from this report. Upload PAC's PDF/UA report (the PDF PAC exports) again.")).toBeInTheDocument();
+    expect(screen.queryByText('Failed 0 (occurrences) · Passed 0')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Certify PDF' })).not.toBeInTheDocument();
+  });
+
   it('shows an active certification with its waivers and revokes it with a reason', async () => {
     load(state({ active: certification(), history: [certification()] }));
     cert.revokeCertification.mockResolvedValue();
@@ -228,6 +250,15 @@ describe('CertificationModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
     await waitFor(() => expect(cert.revokeCertification).toHaveBeenCalledWith('job-1', 'Wrong PAC report attached'));
     await waitFor(() => expect(cert.getCertification).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps showing an existing certification whose PAC report predates reading counts, with no re-upload prompt', async () => {
+    load(state({ active: certification(), history: [certification()] }), acrobat(), pac({ countsStatus: undefined, fail: 0, pass: 0 }));
+    renderModal();
+
+    expect(await screen.findByText(/Certified on/)).toBeInTheDocument();
+    expect(screen.queryByText(/Couldn't read counts/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Revoke certification' })).toBeInTheDocument();
   });
 
   it('is view-only for a viewer who cannot act, and shows why earlier certifications ended', async () => {
