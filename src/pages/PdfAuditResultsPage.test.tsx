@@ -4471,4 +4471,89 @@ describe('PdfAuditResultsPage', () => {
       expect(issueCard).toHaveAttribute('data-ai-suggestion-id', 'sugg-pre-migration');
     });
   });
+
+  describe('Download remediation history (JSON)', () => {
+    const jobId = 'job-123';
+    const auditUrl = `/pdf/job/${jobId}/audit/result`;
+    const statusUrl = `/pdf/${jobId}/auto-tag/status`;
+    const aiUrl = `/pdf/${jobId}/ai-analysis`;
+
+    function mockCommonGets() {
+      const mockResult = createMockAuditResult({ jobId });
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: mockResult } });
+        if (url === statusUrl) return Promise.resolve({ data: { data: { status: 'complete', taggerSource: 'adobe' } } });
+        if (url === aiUrl) return Promise.resolve({ data: { data: { suggestions: [], analyzed: 0, total: 0, status: 'complete' } } });
+        return Promise.resolve({ data: { data: {} } });
+      });
+    }
+
+    // jsdom's Blob has no .text()/.arrayBuffer() (only slice/size/type), so
+    // the content is captured from the Blob constructor's own arguments
+    // instead of read back off the instance passed to createObjectURL.
+    let capturedContent: string | undefined;
+    let capturedFilename: string | undefined;
+
+    beforeEach(() => {
+      capturedContent = undefined;
+      capturedFilename = undefined;
+      const RealBlob = global.Blob;
+      vi.spyOn(global, 'Blob').mockImplementation(function (parts?: BlobPart[], options?: BlobPropertyBag) {
+        capturedContent = (parts ?? []).join('');
+        return new RealBlob(parts, options);
+      });
+      Object.assign(global, {
+        URL: {
+          ...URL,
+          createObjectURL: vi.fn(() => 'blob:mock'),
+          revokeObjectURL: vi.fn(),
+        },
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        capturedFilename = this.download;
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('is a real, accessible button available as soon as the job is loaded', async () => {
+      mockCommonGets();
+      renderWithRouter(jobId);
+
+      expect(await screen.findByRole('button', { name: 'Download remediation history (JSON)' })).toBeEnabled();
+    });
+
+    it(`fetches the remediation history and downloads it as ${jobId}-remediation-history.json`, async () => {
+      mockCommonGets();
+      const mockGetHistory = pdfRemediationService.getRemediationHistory as Mocked<typeof pdfRemediationService>['getRemediationHistory'];
+      const history = [{
+        cycleNumber: 1,
+        events: [{ action: 'reaudit' as const, source: 'auto_loop' as const, status: 'completed' as const, remainingCount: 2, startedAt: '2026-08-30T00:00:00Z' }],
+      }];
+      mockGetHistory.mockResolvedValue(history);
+
+      renderWithRouter(jobId);
+      const button = await screen.findByRole('button', { name: 'Download remediation history (JSON)' });
+      fireEvent.click(button);
+
+      await waitFor(() => expect(capturedFilename).toBe(`${jobId}-remediation-history.json`));
+      expect(capturedContent).toBe(JSON.stringify(history, null, 2));
+    });
+
+    it('does not download anything when the history fetch fails, and the button recovers', async () => {
+      mockCommonGets();
+      const mockGetHistory = pdfRemediationService.getRemediationHistory as Mocked<typeof pdfRemediationService>['getRemediationHistory'];
+      mockGetHistory.mockRejectedValue(new Error('history unavailable'));
+
+      renderWithRouter(jobId);
+      const button = await screen.findByRole('button', { name: 'Download remediation history (JSON)' });
+      fireEvent.click(button);
+
+      await waitFor(() => expect(button).not.toBeDisabled());
+      expect(capturedFilename).toBeUndefined();
+      expect(capturedContent).toBeUndefined();
+    });
+  });
 });
