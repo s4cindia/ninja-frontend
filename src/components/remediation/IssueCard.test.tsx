@@ -1164,7 +1164,7 @@ describe('IssueCard -- "Mark reviewed" (PDF)', () => {
   });
 
   describe('the dialog', () => {
-    it('opens on click, with a labelled Decision radiogroup and a required Reason field', () => {
+    it('opens on click, with a labelled Decision radiogroup and a required Reason field, neither decision preselected', () => {
       renderWithQuery(
         <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
       );
@@ -1172,18 +1172,28 @@ describe('IssueCard -- "Mark reviewed" (PDF)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
 
       expect(screen.getByRole('radiogroup', { name: 'Decision' })).toBeInTheDocument();
-      expect(screen.getByRole('radio', { name: /Resolved/ })).toBeChecked();
+      expect(screen.getByRole('radio', { name: /Resolved/ })).not.toBeChecked();
       expect(screen.getByRole('radio', { name: /Acknowledged/ })).not.toBeChecked();
       expect(screen.getByLabelText(/Reason/)).toBeInTheDocument();
     });
 
-    it('disables Save review until a reason is entered', () => {
+    it('keeps Save review disabled until both a decision and a reason are given', () => {
       renderWithQuery(
         <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
       );
       fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
 
       const saveButton = screen.getByRole('button', { name: 'Save review' });
+      expect(saveButton).toBeDisabled();
+
+      // Reason alone isn't enough -- staging feedback: a preselected decision
+      // used to let this through with a decision the operator never chose.
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
+      expect(saveButton).toBeDisabled();
+
+      // Decision alone isn't enough either.
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: '' } });
+      fireEvent.click(screen.getByRole('radio', { name: /Resolved/ }));
       expect(saveButton).toBeDisabled();
 
       fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
