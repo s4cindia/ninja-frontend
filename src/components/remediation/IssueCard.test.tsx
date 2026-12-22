@@ -12,7 +12,7 @@ vi.mock('@/services/api', async () => {
   const actual = await vi.importActual<typeof import('@/services/api')>('@/services/api');
   return {
     ...actual,
-    api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+    api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   };
 });
 
@@ -1066,6 +1066,262 @@ describe('IssueCard -- contrast issue held for manual review (not-applicable + r
     );
 
     expect(screen.getByText('#1a1a1a')).toBeInTheDocument();
+  });
+});
+
+// "Mark reviewed" (design approved 2026-12-22, backend PR ninja-backend#1109):
+// records a human review decision (decision: 'resolved' | 'acknowledged' --
+// exact backend casing from reviewSchema, confirmed via the PR diff) for an
+// issue the backend says is reviewable (canReview), independent of whether
+// it has an AI-generated suggestion to apply at all.
+describe('IssueCard -- "Mark reviewed" (PDF)', () => {
+  const mockApi = api as Mocked<typeof api>;
+
+  const guidanceOnlySuggestion: AiAnalysis = {
+    id: 'ai-1',
+    jobId: 'job-1',
+    issueId: 'pdf-issue-1',
+    suggestionType: 'alt-text',
+    value: null,
+    guidance: 'Consider adding a caption.',
+    confidence: 0.8,
+    rationale: 'because',
+    model: 'gemini',
+    applyMode: 'guidance-only',
+    status: 'pending',
+    canReview: true,
+    createdAt: '2024-01-15T10:00:00Z',
+    updatedAt: '2024-01-15T10:00:00Z',
+  };
+
+  const manualReviewSuggestion: AiAnalysis = {
+    ...guidanceOnlySuggestion,
+    applyMode: 'guidance-only',
+    requiresManualReview: true,
+    guidance: 'Needs a subject matter expert.',
+  };
+
+  const reviewedData: AiAnalysis = {
+    ...guidanceOnlySuggestion,
+    reviewedAt: '2024-02-01T12:00:00Z',
+    reviewedBy: 'user-1',
+    reviewedByName: 'Jordan Rivera',
+    reviewReason: 'Confirmed correct in Acrobat Pro.',
+    reviewDecision: 'acknowledged',
+  };
+
+  beforeEach(() => {
+    mockApi.post.mockReset();
+    mockApi.delete.mockReset();
+  });
+
+  describe('trigger visibility', () => {
+    it('shows "Mark reviewed" for a guidance-only suggestion the backend says canReview', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+
+      expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeInTheDocument();
+    });
+
+    it('does not show "Mark reviewed" when canReview is false', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={{ ...guidanceOnlySuggestion, canReview: false }} canReview={false} />
+      );
+
+      expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    });
+
+    it('shows "Mark reviewed" for an issue with no AI suggestion at all, driven purely by the caller\'s canReview prop', () => {
+      renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" canReview={true} />);
+
+      expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeInTheDocument();
+    });
+
+    it('never shows "Mark reviewed" for an EPUB issue, even if canReview is true', () => {
+      renderWithQuery(<IssueCard issue={mockEpubIssue} jobId="job-1" canReview={true} />);
+
+      expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    });
+
+    it('hides the trigger once the issue is already reviewed', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }} canReview={true} />
+      );
+
+      expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    });
+
+    it('disables the trigger while disableManualActions is true, with an explanatory title', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} disableManualActions={true} />
+      );
+
+      const trigger = screen.getByRole('button', { name: 'Mark reviewed' });
+      expect(trigger).toBeDisabled();
+      expect(trigger).toHaveAttribute('title', expect.stringMatching(/Auto Remediation is running/));
+    });
+  });
+
+  describe('the dialog', () => {
+    it('opens on click, with a labelled Decision radiogroup and a required Reason field', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      expect(screen.getByRole('radiogroup', { name: 'Decision' })).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: /Resolved/ })).toBeChecked();
+      expect(screen.getByRole('radio', { name: /Acknowledged/ })).not.toBeChecked();
+      expect(screen.getByLabelText(/Reason/)).toBeInTheDocument();
+    });
+
+    it('disables Save review until a reason is entered', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      const saveButton = screen.getByRole('button', { name: 'Save review' });
+      expect(saveButton).toBeDisabled();
+
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
+      expect(saveButton).not.toBeDisabled();
+    });
+
+    it('shows a visible, aria-linked error if submitted with an empty reason', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      const reasonField = screen.getByLabelText(/Reason/);
+      fireEvent.blur(reasonField);
+
+      const error = screen.getByText('Reason is required.');
+      expect(error).toBeInTheDocument();
+      expect(reasonField).toHaveAttribute('aria-invalid', 'true');
+      expect(reasonField).toHaveAttribute('aria-describedby', error.id);
+    });
+
+    it('submits the selected decision and trimmed reason to the review endpoint', async () => {
+      mockApi.post.mockResolvedValue({ data: { data: { ...guidanceOnlySuggestion, ...reviewedData } } });
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      fireEvent.click(screen.getByRole('radio', { name: /Acknowledged/ }));
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: '  Looks correct.  ' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
+
+      await waitFor(() => {
+        expect(mockApi.post).toHaveBeenCalledWith('/pdf/job-1/ai-analysis/pdf-issue-1/review', {
+          decision: 'acknowledged',
+          reason: 'Looks correct.',
+        });
+      });
+    });
+
+    it('closes the dialog and returns focus to the trigger on Cancel', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      const trigger = screen.getByRole('button', { name: 'Mark reviewed' });
+      fireEvent.click(trigger);
+      expect(screen.getByRole('button', { name: 'Save review' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      expect(screen.queryByRole('button', { name: 'Save review' })).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+    });
+  });
+
+  describe('reviewed-state display', () => {
+    it('replaces the blue AI Guidance box with the reviewed block for a guidance-only suggestion', () => {
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+        />
+      );
+
+      expect(screen.queryByText('AI Guidance')).not.toBeInTheDocument();
+      expect(screen.getByText('Acknowledged')).toBeInTheDocument();
+      expect(screen.getByText('Confirmed correct in Acrobat Pro.')).toBeInTheDocument();
+      expect(screen.getByText(/Jordan Rivera/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Undo review' })).toBeInTheDocument();
+    });
+
+    it('replaces the amber Manual Review Required box with the reviewed block', () => {
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...manualReviewSuggestion, ...reviewedData, reviewDecision: 'resolved' }}
+          canReview={true}
+        />
+      );
+
+      expect(screen.queryByText('Manual Review Required')).not.toBeInTheDocument();
+      expect(screen.getByText('Resolved')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Undo review' })).toBeInTheDocument();
+    });
+
+    it('DELETEs the review endpoint when "Undo review" is clicked', async () => {
+      mockApi.delete.mockResolvedValue({ data: { data: { ...guidanceOnlySuggestion, reviewedAt: null } } });
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
+
+      await waitFor(() => {
+        expect(mockApi.delete).toHaveBeenCalledWith('/pdf/job-1/ai-analysis/pdf-issue-1/review');
+      });
+    });
+
+    it('disables "Undo review" while disableManualActions is true', () => {
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+          disableManualActions={true}
+        />
+      );
+
+      expect(screen.getByRole('button', { name: 'Undo review' })).toBeDisabled();
+    });
+
+    it('calls onAiSuggestionChange with the updated row after undoing', async () => {
+      const updated = { ...guidanceOnlySuggestion, reviewedAt: null, reviewedByName: null };
+      mockApi.delete.mockResolvedValue({ data: { data: updated } });
+      const onAiSuggestionChange = vi.fn();
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+          onAiSuggestionChange={onAiSuggestionChange}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
+
+      await waitFor(() => expect(onAiSuggestionChange).toHaveBeenCalledWith(updated));
+    });
   });
 });
 

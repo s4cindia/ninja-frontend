@@ -119,7 +119,7 @@ interface IssueFilters {
   wcagCriterion: string | 'all';
   matterhornCategory: string | 'all';
   categories: Set<string>;
-  aiAction: 'all' | 'fixable' | 'guidance-only' | 'applied' | 'rejected' | 'failed';
+  aiAction: 'all' | 'fixable' | 'guidance-only' | 'applied' | 'rejected' | 'failed' | 'reviewed';
   pageNumber: number | 'all';
   searchText: string;
   showMatterhornOnly: boolean;
@@ -312,6 +312,11 @@ export const PdfAuditResultsPage: React.FC = () => {
 
   // AI analysis state
   const [aiSuggestions, setAiSuggestions] = useState<Map<string, AiAnalysis>>(new Map());
+  // "Mark reviewed": issue codes with no AiAnalysis row at all (outside AI
+  // dispatch coverage) -- an issue with no entry in aiSuggestions is only
+  // reviewable when its code is in this set. Fixed/job-independent, per the
+  // backend's own manualOnlyIssueCodes field.
+  const [manualOnlyIssueCodes, setManualOnlyIssueCodes] = useState<Set<string>>(new Set());
   // A remediated file surviving in S3 storage — unlike aiSuggestions, this
   // isn't pruned when analyzeJob drops AiAnalysis rows for issues no longer
   // in the latest audit, so it stays true through Auto Mode's later rounds
@@ -861,6 +866,19 @@ export const PdfAuditResultsPage: React.FC = () => {
     [aiSuggestions]
   );
 
+  // "Mark reviewed": whether an issue may be marked reviewed, read from the
+  // backend only -- never derived from applyMode/requiresManualReview here.
+  // A suggestion row carries its own canReview; an issue with no row at all
+  // (outside AI dispatch coverage) falls back to manualOnlyIssueCodes.
+  const getCanReviewForIssue = useCallback(
+    (issue: PdfAuditIssue, suggestion: AiAnalysis | undefined): boolean => {
+      if (suggestion) return suggestion.canReview === true;
+      const code = issue.ruleId || (issue as unknown as { code?: string }).code;
+      return !!code && manualOnlyIssueCodes.has(code);
+    },
+    [manualOnlyIssueCodes]
+  );
+
   // Filter issues
   const filteredIssues = useMemo(() => {
     if (!auditResult || !auditResult.issues) return [];
@@ -904,13 +922,17 @@ export const PdfAuditResultsPage: React.FC = () => {
             return suggestion?.applyMode === 'apply-to-pdf' &&
               (suggestion.status === 'pending' || suggestion.status === 'approved');
           case 'guidance-only':
-            return suggestion?.applyMode === 'guidance-only';
+            // Mutually exclusive with 'reviewed' -- a reviewed guidance-only
+            // issue has moved into that bucket instead.
+            return suggestion?.applyMode === 'guidance-only' && !suggestion.reviewedAt;
           case 'applied':
             return suggestion?.status === 'applied';
           case 'rejected':
             return suggestion?.status === 'rejected';
           case 'failed':
             return suggestion?.status === 'failed';
+          case 'reviewed':
+            return !!suggestion?.reviewedAt;
           default:
             return true;
         }
@@ -972,17 +994,19 @@ export const PdfAuditResultsPage: React.FC = () => {
   // Mirrors the "fixable" definition used in the filteredIssues filter logic
   // below — keep both in sync if that logic ever changes.
   const aiActionCounts = useMemo(() => {
-    let fixable = 0, guidanceOnly = 0, applied = 0, rejected = 0, failed = 0;
+    let fixable = 0, guidanceOnly = 0, applied = 0, rejected = 0, failed = 0, reviewed = 0;
     for (const suggestion of aiSuggestions.values()) {
       if (suggestion.applyMode === 'apply-to-pdf' && (suggestion.status === 'pending' || suggestion.status === 'approved')) {
         fixable++;
       }
-      if (suggestion.applyMode === 'guidance-only') guidanceOnly++;
+      // Mutually exclusive with 'reviewed' -- see the matching filteredIssues case.
+      if (suggestion.applyMode === 'guidance-only' && !suggestion.reviewedAt) guidanceOnly++;
       if (suggestion.status === 'applied') applied++;
       if (suggestion.status === 'rejected') rejected++;
       if (suggestion.status === 'failed') failed++;
+      if (suggestion.reviewedAt) reviewed++;
     }
-    return { fixable, guidanceOnly, applied, rejected, failed };
+    return { fixable, guidanceOnly, applied, rejected, failed, reviewed };
   }, [aiSuggestions]);
 
   // Handlers
@@ -1061,9 +1085,11 @@ export const PdfAuditResultsPage: React.FC = () => {
           } | null;
           guidanceAcknowledgment?: GuidanceAcknowledgment | null;
           hasRemediatedFile?: boolean;
+          /** "Mark reviewed": fixed, job-independent list of issue codes that never get an AiAnalysis row at all. */
+          manualOnlyIssueCodes?: string[];
         };
       }>(`/pdf/${encodeURIComponent(jobId)}/ai-analysis`);
-      const { suggestions, analyzed, total, status, stats, guidanceAcknowledgment: ack, hasRemediatedFile: remediatedFileExists } = res.data.data;
+      const { suggestions, analyzed, total, status, stats, guidanceAcknowledgment: ack, hasRemediatedFile: remediatedFileExists, manualOnlyIssueCodes: manualOnlyCodes } = res.data.data;
       const map = new Map<string, AiAnalysis>();
       suggestions.forEach((s) => map.set(s.issueId, s));
       // Discard a response that is either stale (an older request resolving
@@ -1082,6 +1108,7 @@ export const PdfAuditResultsPage: React.FC = () => {
         setAiAnalysisStatus(status);
         setGuidanceAcknowledgment(ack ?? null);
         setHasRemediatedFile(remediatedFileExists ?? false);
+        setManualOnlyIssueCodes(new Set(manualOnlyCodes ?? []));
         setHasLoadedAiStatus(true);
         if (stats) setAiStats(stats);
         if (status === 'complete') {
@@ -2416,6 +2443,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                   ['all', 'All', aiSuggestions.size],
                   ['fixable', 'Fixable now', aiActionCounts.fixable],
                   ['guidance-only', 'Guidance only', aiActionCounts.guidanceOnly],
+                  ['reviewed', 'Reviewed', aiActionCounts.reviewed],
                   ['applied', 'Applied', aiActionCounts.applied],
                   ['rejected', 'Rejected', aiActionCounts.rejected],
                   ['failed', 'Failed', aiActionCounts.failed],
@@ -2562,6 +2590,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                     showMatterhorn={true}
                     pageLabels={auditResult.metadata?.pageLabels}
                     aiSuggestion={getSuggestionForIssue(issue)}
+                    canReview={getCanReviewForIssue(issue, getSuggestionForIssue(issue))}
                     issueNumber={issueNumberMap.get(issue.id)}
                     onClick={() => handleIssueSelect(issue)}
                     recordApplied={recordApplied}
