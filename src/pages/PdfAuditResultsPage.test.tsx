@@ -162,11 +162,12 @@ vi.mock('@/components/pdf/MatterhornSummary', () => ({
 }));
 
 vi.mock('@/components/remediation/IssueCard', () => ({
-  IssueCard: ({ issue, onPageClick, remediationCycleInProgress, aiSuggestion }: {
+  IssueCard: ({ issue, onPageClick, remediationCycleInProgress, aiSuggestion, canReview }: {
     issue: { id: string; message: string; pageNumber?: number };
     onPageClick?: (page: number) => void;
     remediationCycleInProgress?: boolean;
-    aiSuggestion?: { id: string };
+    aiSuggestion?: { id: string; reviewedAt?: string | null; reviewDecision?: string | null; reviewReason?: string | null; reviewedByName?: string | null };
+    canReview?: boolean;
   }) => (
     <div
       data-testid={`issue-card-${issue.id}`}
@@ -177,6 +178,25 @@ vi.mock('@/components/remediation/IssueCard', () => ({
       <button onClick={() => onPageClick && onPageClick(issue.pageNumber!)}>
         Go to Page {issue.pageNumber}
       </button>
+      {/* "Mark reviewed" feature: a minimal stub of the real header
+          trigger/reviewed-state display, just enough to verify this page's
+          canReview wiring -- the real UI/behavior is covered in full by
+          IssueCard.test.tsx, not re-tested here. */}
+      {canReview && !aiSuggestion?.reviewedAt && <button>Mark reviewed</button>}
+      {aiSuggestion?.reviewedAt && (
+        <div>
+          <span>
+            {aiSuggestion.reviewDecision === 'acknowledged'
+              ? 'Acknowledged'
+              : aiSuggestion.reviewDecision === 'resolved'
+              ? 'Resolved'
+              : aiSuggestion.reviewDecision}
+          </span>
+          {aiSuggestion.reviewReason && <p>{aiSuggestion.reviewReason}</p>}
+          <p>{aiSuggestion.reviewedByName}</p>
+          <button>Undo review</button>
+        </div>
+      )}
     </div>
   ),
 }));
@@ -2221,7 +2241,7 @@ describe('PdfAuditResultsPage', () => {
       } as CategorizedIssue;
     }
 
-    function mockAiSuggestion(issueId: string, applyMode: string, status: string) {
+    function mockAiSuggestion(issueId: string, applyMode: string, status: string, overrides: Record<string, unknown> = {}) {
       return {
         id: `sugg-${issueId}`,
         jobId,
@@ -2236,6 +2256,7 @@ describe('PdfAuditResultsPage', () => {
         status,
         createdAt: '2024-01-15T10:00:00Z',
         updatedAt: '2024-01-15T10:00:00Z',
+        ...overrides,
       };
     }
 
@@ -2430,6 +2451,86 @@ describe('PdfAuditResultsPage', () => {
       await waitFor(() => {
         expect(visibleIssueIds().sort()).toEqual(['a', 'b', 'c', 'd']);
       });
+    });
+
+    it('"Mark reviewed" ("Mark reviewed" feature): a reviewed guidance-only suggestion moves from "Guidance only" into its own "Reviewed" bucket', async () => {
+      const mockResult = createMockAuditResult({ issues: [issueA, issueB, issueC, issueD] });
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: mockResult } });
+        if (url === statusUrl) return Promise.resolve({ data: { data: { status: 'complete', taggerSource: 'adobe' } } });
+        if (url === aiUrl) {
+          return Promise.resolve({
+            data: {
+              data: {
+                suggestions: [
+                  mockAiSuggestion('b', 'apply-to-pdf', 'pending'),
+                  mockAiSuggestion('c', 'guidance-only', 'pending', {
+                    canReview: true,
+                    reviewedAt: '2024-02-01T00:00:00Z',
+                    reviewedByName: 'Jordan Rivera',
+                    reviewDecision: 'acknowledged',
+                    reviewReason: 'Confirmed correct in Acrobat Pro.',
+                  }),
+                  mockAiSuggestion('d', 'apply-to-pdf', 'applied'),
+                ],
+                analyzed: 3,
+                total: 3,
+                status: 'complete',
+              },
+            },
+          });
+        }
+        return Promise.resolve({ data: { data: {} } });
+      });
+      renderWithRouter(jobId);
+      await screen.findByText('test-document.pdf');
+
+      expect(await screen.findByRole('button', { name: 'Guidance only (0)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Reviewed (1)' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reviewed (1)' }));
+      await waitFor(() => {
+        expect(visibleIssueIds()).toEqual(['c']);
+      });
+
+      // The reviewed card itself shows the decision/reason/reviewer, not the
+      // blue AI Guidance box, and no "Mark reviewed" trigger (already done).
+      const card = screen.getByTestId('issue-card-c');
+      expect(within(card).getByText('Acknowledged')).toBeInTheDocument();
+      expect(within(card).getByText('Confirmed correct in Acrobat Pro.')).toBeInTheDocument();
+      expect(within(card).getByText(/Jordan Rivera/)).toBeInTheDocument();
+      expect(within(card).queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+      expect(within(card).getByRole('button', { name: 'Undo review' })).toBeInTheDocument();
+    });
+
+    it('"Mark reviewed" ("Mark reviewed" feature): shows the trigger for a no-suggestion issue only when its code is in manualOnlyIssueCodes', async () => {
+      const issueE = createMockIssueLike('e', 5, 'structure');
+      const mockResult = createMockAuditResult({ issues: [issueA, issueE] });
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: mockResult } });
+        if (url === statusUrl) return Promise.resolve({ data: { data: { status: 'complete', taggerSource: 'adobe' } } });
+        if (url === aiUrl) {
+          return Promise.resolve({
+            data: {
+              data: {
+                suggestions: [],
+                analyzed: 0,
+                total: 0,
+                status: 'complete',
+                manualOnlyIssueCodes: ['RULE-e'],
+              },
+            },
+          });
+        }
+        return Promise.resolve({ data: { data: {} } });
+      });
+      renderWithRouter(jobId);
+      await screen.findByText('test-document.pdf');
+
+      const cardA = await screen.findByTestId('issue-card-a');
+      const cardE = screen.getByTestId('issue-card-e');
+      expect(within(cardE).getByRole('button', { name: 'Mark reviewed' })).toBeInTheDocument();
+      expect(within(cardA).queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
     });
   });
 
