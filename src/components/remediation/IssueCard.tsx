@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Zap, CheckCircle, AlertTriangle, FileText, ExternalLink, ChevronDown, ChevronUp, HelpCircle, Wrench, User, Sparkles, Info, Loader2, ShieldAlert, Copy, Check, MinusCircle } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -212,6 +212,7 @@ function ReviewedBlock({
   onUndo,
   undoing,
   disabled,
+  undoButtonRef,
 }: {
   decision: ReviewDecision | null | undefined;
   reason: string | null | undefined;
@@ -220,6 +221,7 @@ function ReviewedBlock({
   onUndo: () => void;
   undoing: boolean;
   disabled?: boolean;
+  undoButtonRef?: React.Ref<HTMLButtonElement>;
 }) {
   const decisionLabel = decision === 'resolved' ? 'Resolved' : decision === 'acknowledged' ? 'Acknowledged' : decision;
   return (
@@ -234,6 +236,7 @@ function ReviewedBlock({
         </p>
       </div>
       <button
+        ref={undoButtonRef}
         type="button"
         className="px-2 py-0.5 bg-white text-gray-600 border border-gray-300 rounded hover:bg-gray-50 transition-colors disabled:opacity-50 flex-shrink-0"
         onClick={onUndo}
@@ -268,6 +271,13 @@ export function IssueCard({
   const [explanationOpen, setExplanationOpen] = useState(false);
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
   const markReviewedTriggerRef = useRef<HTMLButtonElement>(null);
+  const reviewedUndoButtonRef = useRef<HTMLButtonElement>(null);
+  // Set by markReviewedMutation/unmarkReviewedMutation's own onSuccess right
+  // before the state change that will show/hide the corresponding button;
+  // consumed once by the effect below, so a review-state change driven by
+  // someone ELSE's edit arriving through polling (not this card's own
+  // mutation) never steals focus.
+  const pendingReviewFocusRef = useRef<'trigger' | 'undo' | null>(null);
   const [failureExplanationOpen, setFailureExplanationOpen] = useState(false);
   const [editedValue, setEditedValue] = useState<string | null>(null);
   // QC brief Theme B3 (internal 2026-11-23 QC brief):
@@ -396,6 +406,10 @@ export function IssueCard({
     onSuccess: (updated) => {
       onAiSuggestionChange?.(updated);
       queryClient.invalidateQueries({ queryKey: ['ai-analysis', jobId] });
+      // The dialog closes and the trigger is replaced by the reviewed block's
+      // "Undo review" button in the same update -- move focus there once it
+      // renders instead of leaving it on the about-to-vanish Save button.
+      pendingReviewFocusRef.current = 'undo';
       setReviewDialogOpen(false);
       toast.success('Marked reviewed');
     },
@@ -411,12 +425,43 @@ export function IssueCard({
     onSuccess: (updated) => {
       onAiSuggestionChange?.(updated);
       queryClient.invalidateQueries({ queryKey: ['ai-analysis', jobId] });
+      // "Undo review" (the button that was just clicked) is replaced by the
+      // "Mark reviewed" trigger in the same update -- move focus there.
+      pendingReviewFocusRef.current = 'trigger';
       toast.success('Review undone');
     },
     onError: (err: unknown) => toast.error(getErrorMessage(err)),
   });
 
   const isReviewed = !!aiSuggestion?.reviewedAt;
+
+  useEffect(() => {
+    const target = pendingReviewFocusRef.current;
+    if (!target) return;
+    pendingReviewFocusRef.current = null;
+    if (target === 'undo') reviewedUndoButtonRef.current?.focus();
+    else markReviewedTriggerRef.current?.focus();
+  }, [isReviewed]);
+
+  // This card instance can be reused (same React key = issue.id) across a
+  // job switch on PdfAuditResultsPage -- force-close a dialog left open
+  // against the PREVIOUS job rather than let Save submit its typed decision
+  // under the new jobId/issue. Re-audit within the same job already gets a
+  // fresh issue.id (and so a fresh key/instance) whenever a finding's id
+  // actually changes, so jobId is the only subject change this needs to watch.
+  useEffect(() => {
+    setReviewDialogOpen(false);
+  }, [jobId]);
+
+  // Stable identity -- an inline arrow here would change on every render
+  // (e.g. each AI-analysis poll tick while the dialog is open), and Dialog's
+  // own focus-trap effect (src/components/ui/Dialog.tsx) depends on this
+  // callback, so an unstable reference re-ran it on every poll and yanked
+  // focus back to the first radio out from under anyone typing a reason.
+  const handleReviewDialogOpenChange = useCallback((open: boolean) => {
+    setReviewDialogOpen(open);
+    if (!open) markReviewedTriggerRef.current?.focus();
+  }, []);
 
   // PDF issues may arrive with `code` (backend) or `ruleId` (type definition) — handle both
   const issueCode = isPdf
@@ -531,6 +576,11 @@ export function IssueCard({
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
       onKeyDown={onClick ? (e) => {
+        // Only the card's own keydown, not one bubbled up from a nested
+        // control (e.g. "Mark reviewed"/"Undo review") -- otherwise this
+        // handler's preventDefault() cancels the nested button's own
+        // native Enter/Space activation and fires the card's onClick instead.
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onClick();
@@ -678,6 +728,7 @@ export function IssueCard({
                 onUndo={() => unmarkReviewedMutation.mutate()}
                 undoing={unmarkReviewedMutation.isPending}
                 disabled={disableManualActions}
+                undoButtonRef={reviewedUndoButtonRef}
               />
             ) : (
               <div className="flex items-start gap-2 p-2 bg-amber-50 rounded border border-amber-200 text-xs">
@@ -714,6 +765,7 @@ export function IssueCard({
                 onUndo={() => unmarkReviewedMutation.mutate()}
                 undoing={unmarkReviewedMutation.isPending}
                 disabled={disableManualActions}
+                undoButtonRef={reviewedUndoButtonRef}
               />
             ) : (
               <div className="flex items-start gap-2 p-2 bg-blue-50 rounded border border-blue-200 text-xs">
@@ -1025,10 +1077,7 @@ export function IssueCard({
     {isPdf && (
       <MarkReviewedDialog
         open={reviewDialogOpen}
-        onOpenChange={(open) => {
-          setReviewDialogOpen(open);
-          if (!open) markReviewedTriggerRef.current?.focus();
-        }}
+        onOpenChange={handleReviewDialogOpenChange}
         onSubmit={(decision, reason) => markReviewedMutation.mutate({ decision, reason })}
         submitting={markReviewedMutation.isPending}
       />

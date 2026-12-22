@@ -11,9 +11,13 @@ interface DialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: React.ReactNode;
+  /** Id of an element (e.g. the dialog's own heading) that names it for
+   * screen readers -- role="dialog" alone has no accessible name. Optional
+   * so existing callers that don't pass it keep their current behavior. */
+  ariaLabelledBy?: string;
 }
 
-export const Dialog: React.FC<DialogProps> = ({ open, onOpenChange, children }) => {
+export const Dialog: React.FC<DialogProps> = ({ open, onOpenChange, children, ariaLabelledBy }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -92,6 +96,7 @@ export const Dialog: React.FC<DialogProps> = ({ open, onOpenChange, children }) 
         className="fixed inset-0 z-50 flex items-center justify-center"
         role="dialog"
         aria-modal="true"
+        aria-labelledby={ariaLabelledBy}
       >
         {/* Overlay */}
         <div
