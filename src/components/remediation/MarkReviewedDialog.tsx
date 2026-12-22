@@ -19,7 +19,10 @@ interface MarkReviewedDialogProps {
 }
 
 export function MarkReviewedDialog({ open, onOpenChange, onSubmit, submitting }: MarkReviewedDialogProps) {
-  const [decision, setDecision] = useState<ReviewDecision>('resolved');
+  // No default decision -- staging feedback: defaulting to "Resolved" let an
+  // operator save a decision they never actually chose. Starts unset so Save
+  // stays disabled until the operator makes an explicit choice.
+  const [decision, setDecision] = useState<ReviewDecision | null>(null);
   const [reason, setReason] = useState('');
   const [reasonTouched, setReasonTouched] = useState(false);
   const reasonId = useId();
@@ -31,7 +34,7 @@ export function MarkReviewedDialog({ open, onOpenChange, onSubmit, submitting }:
   // previous attempt's input/error never leaks into the next one.
   useEffect(() => {
     if (open) {
-      setDecision('resolved');
+      setDecision(null);
       setReason('');
       setReasonTouched(false);
     }
@@ -46,6 +49,7 @@ export function MarkReviewedDialog({ open, onOpenChange, onSubmit, submitting }:
       setReasonTouched(true);
       return;
     }
+    if (!decision) return;
     onSubmit(decision, trimmed);
   };
 
@@ -116,7 +120,7 @@ export function MarkReviewedDialog({ open, onOpenChange, onSubmit, submitting }:
             <button
               type="submit"
               className="px-3 py-1.5 text-sm bg-primary-600 text-white rounded hover:bg-primary-700 disabled:opacity-50"
-              disabled={submitting || reason.trim().length === 0}
+              disabled={submitting || !decision || reason.trim().length === 0}
             >
               {submitting ? (
                 <>
