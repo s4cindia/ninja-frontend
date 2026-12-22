@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, type Mocked } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -1115,6 +1116,35 @@ describe('IssueCard -- "Mark reviewed" (PDF)', () => {
     mockApi.delete.mockReset();
   });
 
+  // Mirrors how PdfAuditResultsPage actually drives IssueCard: aiSuggestion
+  // flows back in through onAiSuggestionChange, and the same card instance
+  // (key={issue.id}) can be reused across a job switch.
+  function ControlledReviewCard({
+    initialSuggestion,
+  }: {
+    initialSuggestion?: AiAnalysis;
+  }) {
+    const [jobId, setJobId] = useState('job-1');
+    const [suggestion, setSuggestion] = useState(initialSuggestion);
+    return (
+      <>
+        <button type="button" onClick={() => setJobId('job-2')}>
+          Switch job
+        </button>
+        <button type="button" onClick={() => setSuggestion((s) => (s ? { ...s } : s))}>
+          Poke (simulate poll rerender)
+        </button>
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId={jobId}
+          aiSuggestion={suggestion}
+          canReview={true}
+          onAiSuggestionChange={setSuggestion}
+        />
+      </>
+    );
+  }
+
   describe('trigger visibility', () => {
     it('shows "Mark reviewed" for a guidance-only suggestion the backend says canReview', () => {
       renderWithQuery(
@@ -1321,6 +1351,111 @@ describe('IssueCard -- "Mark reviewed" (PDF)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
 
       await waitFor(() => expect(onAiSuggestionChange).toHaveBeenCalledWith(updated));
+    });
+  });
+
+  // CodeRabbit review on PR #446 -- confirmed against the merged code and
+  // fixed because each meets the stop rule (hides a needed control, marks
+  // the wrong issue, or breaks keyboard/screen-reader use).
+  describe('keyboard activation of nested controls (CodeRabbit)', () => {
+    it('opens the dialog on Enter at "Mark reviewed" without firing the card\'s own onClick', () => {
+      const onClick = vi.fn();
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} onClick={onClick} />
+      );
+
+      const trigger = screen.getByRole('button', { name: 'Mark reviewed' });
+      const notPrevented = fireEvent.keyDown(trigger, { key: 'Enter' });
+
+      expect(notPrevented).toBe(true);
+      expect(onClick).not.toHaveBeenCalled();
+    });
+
+    it('activates "Undo review" on Enter without firing the card\'s own onClick', () => {
+      const onClick = vi.fn();
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+          onClick={onClick}
+        />
+      );
+
+      const undoButton = screen.getByRole('button', { name: 'Undo review' });
+      const notPrevented = fireEvent.keyDown(undoButton, { key: 'Enter' });
+
+      expect(notPrevented).toBe(true);
+      expect(onClick).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('dialog accessible name (CodeRabbit)', () => {
+    it('names the dialog for assistive tech via aria-labelledby on its own heading', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      expect(screen.getByRole('dialog', { name: 'Mark reviewed' })).toBeInTheDocument();
+    });
+  });
+
+  describe('focus restore after a mutation (CodeRabbit)', () => {
+    it('moves focus to "Undo review" once a successful save replaces the trigger with the reviewed block', async () => {
+      mockApi.post.mockResolvedValue({ data: { data: { ...guidanceOnlySuggestion, ...reviewedData } } });
+      renderWithQuery(<ControlledReviewCard initialSuggestion={guidanceOnlySuggestion} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+      fireEvent.click(screen.getByRole('radio', { name: /Acknowledged/ }));
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Undo review' })).toHaveFocus();
+      });
+    });
+
+    it('moves focus back to the "Mark reviewed" trigger once a successful undo restores it', async () => {
+      mockApi.delete.mockResolvedValue({
+        data: { data: { ...guidanceOnlySuggestion, reviewedAt: null, reviewedByName: null, reviewReason: null, reviewDecision: null } },
+      });
+      renderWithQuery(<ControlledReviewCard initialSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Mark reviewed' })).toHaveFocus();
+      });
+    });
+  });
+
+  describe('unstable callback / cross-job safety (CodeRabbit)', () => {
+    it('does not steal focus from the reason textarea on an unrelated rerender (e.g. AI-analysis polling)', () => {
+      renderWithQuery(<ControlledReviewCard initialSuggestion={guidanceOnlySuggestion} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+      const reasonField = screen.getByLabelText(/Reason/);
+      fireEvent.change(reasonField, { target: { value: 'Still typing' } });
+      reasonField.focus();
+      expect(reasonField).toHaveFocus();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Poke (simulate poll rerender)' }));
+
+      expect(reasonField).toHaveFocus();
+      expect(reasonField).toHaveValue('Still typing');
+    });
+
+    it('closes the dialog if the card is reused for a different job while it is open', () => {
+      renderWithQuery(<ControlledReviewCard initialSuggestion={guidanceOnlySuggestion} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+      expect(screen.getByRole('button', { name: 'Save review' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Switch job' }));
+
+      expect(screen.queryByRole('button', { name: 'Save review' })).not.toBeInTheDocument();
     });
   });
 });

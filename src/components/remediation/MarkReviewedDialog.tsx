@@ -25,6 +25,7 @@ export function MarkReviewedDialog({ open, onOpenChange, onSubmit, submitting }:
   const reasonId = useId();
   const reasonErrorId = useId();
   const legendId = useId();
+  const titleId = useId();
 
   // A dialog instance is reused across opens (one per card) -- reset so a
   // previous attempt's input/error never leaks into the next one.
@@ -49,10 +50,10 @@ export function MarkReviewedDialog({ open, onOpenChange, onSubmit, submitting }:
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={onOpenChange} ariaLabelledBy={titleId}>
       <DialogContent className="max-w-md p-4">
         <form onSubmit={handleSubmit}>
-          <h2 className="text-base font-semibold text-gray-900 mb-1">Mark reviewed</h2>
+          <h2 id={titleId} className="text-base font-semibold text-gray-900 mb-1">Mark reviewed</h2>
           <p className="text-sm text-gray-500 mb-3">Record a human review decision for this issue.</p>
 
           <div role="radiogroup" aria-labelledby={legendId} className="mb-3 space-y-2">
