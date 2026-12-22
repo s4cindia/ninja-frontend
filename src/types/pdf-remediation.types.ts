@@ -305,7 +305,13 @@ export interface RegressionDetails {
 }
 
 /** What kind of action a remediation-history event records. */
-export type RemediationHistoryAction = 'apply_fixes' | 'reaudit' | 'ai_analysis';
+export type RemediationHistoryAction =
+  | 'apply_fixes'
+  | 'reaudit'
+  | 'ai_analysis'
+  | 'auto_loop_summary'
+  | 'extra_round_new_figures'
+  | 'figures_left_without_alt';
 
 /**
  * Same source values as the remediation-cycle lock (RemediationCycleSource in

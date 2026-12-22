@@ -34,6 +34,9 @@ const ACTION_LABELS: Record<RemediationHistoryAction, string> = {
   apply_fixes: 'Apply Fixes',
   reaudit: 'Re-audit',
   ai_analysis: 'AI Analysis',
+  auto_loop_summary: 'Run Summary',
+  extra_round_new_figures: 'Extra Round (New Figures)',
+  figures_left_without_alt: 'Figures Left Without Alt Text',
 };
 
 function formatTimestamp(iso: string | null | undefined): string | null {
@@ -72,8 +75,15 @@ function EventRow({ event }: { event: RemediationHistoryEvent }) {
             </span>
           )}
         </div>
-        {event.status === 'failed' && event.errorMessage && (
-          <p className="text-xs text-red-600 mt-0.5">{event.errorMessage}</p>
+        {event.errorMessage && (
+          // auto_loop_summary/extra_round_new_figures/figures_left_without_alt
+          // carry their entire explanation in errorMessage even when
+          // status is 'completed' (it's the only free-text field on the
+          // event) -- the existing action types never populate it outside
+          // 'failed', so this doesn't change their rendering.
+          <p className={`text-xs mt-0.5 ${event.status === 'failed' ? 'text-red-600' : 'text-gray-500'}`}>
+            {event.errorMessage}
+          </p>
         )}
         {(startedLabel || completedLabel) && (
           <p className="text-xs text-gray-400 mt-0.5">
