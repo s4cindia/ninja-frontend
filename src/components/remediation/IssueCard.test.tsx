@@ -7,8 +7,9 @@ import { api } from '@/services/api';
 import type { PdfAuditIssue } from '@/types/pdf.types';
 
 // Keeps the real (pure) getErrorMessage/getRemediationCycleLockDetails/
-// remediationCycleSourceMessage — a blanket automock would stub these to
-// return undefined, making tests of the 409-lock-conflict handling meaningless.
+// isAutoModeLockHeldError/remediationCycleSourceMessage — a blanket
+// automock would stub these to return undefined, making tests of the
+// 409-lock-conflict handling meaningless.
 vi.mock('@/services/api', async () => {
   const actual = await vi.importActual<typeof import('@/services/api')>('@/services/api');
   return {
@@ -16,6 +17,20 @@ vi.mock('@/services/api', async () => {
     api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   };
 });
+
+// The real default export is a callable function with .success/.error/etc
+// attached -- applyMutation's onError calls toast(...) directly (not just
+// toast.success/toast.error), so the mock must stay callable too.
+vi.mock('react-hot-toast', () => {
+  const toastFn = vi.fn() as unknown as ((...args: unknown[]) => void) & {
+    success: ReturnType<typeof vi.fn>;
+    error: ReturnType<typeof vi.fn>;
+  };
+  toastFn.success = vi.fn();
+  toastFn.error = vi.fn();
+  return { default: toastFn };
+});
+import toast from 'react-hot-toast';
 
 function renderWithQuery(ui: React.ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -516,6 +531,32 @@ describe('IssueCard', () => {
       expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    });
+
+    // Backend PR #1129: approve/reject (updateStatus) is rejected with a 409
+    // while Auto Mode's own cycle holds the job's lock.
+    it('shows the Auto Mode message, not the raw lock error, when Dismiss hits the 409 lock-held error', async () => {
+      (toast.error as ReturnType<typeof vi.fn>).mockClear();
+      mockApi.patch.mockRejectedValue({
+        isAxiosError: true,
+        message: 'Conflict',
+        response: {
+          status: 409,
+          data: {
+            error: {
+              code: 'REMEDIATION_CYCLE_LOCK_HELD',
+              message: "Another remediation cycle (source: auto_mode_loop) currently holds this job's lock -- the loop cannot start yet.",
+            },
+          },
+        },
+      });
+      renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={mockAiSuggestion} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+      await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+      expect(toast.error).toHaveBeenCalledWith('Auto Mode is running on this job; try again when it finishes');
+      expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('the loop cannot start yet'));
     });
   });
 
@@ -1361,6 +1402,65 @@ describe('IssueCard -- "Mark reviewed" (PDF)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
 
       await waitFor(() => expect(onAiSuggestionChange).toHaveBeenCalledWith(updated));
+    });
+  });
+
+  // Backend PR #1129: Mark reviewed / Undo review are rejected with a 409
+  // while Auto Mode's own cycle holds the job's lock.
+  describe('Auto Mode lock-held 409 (REMEDIATION_CYCLE_LOCK_HELD)', () => {
+    const lockHeldError = {
+      isAxiosError: true,
+      message: 'Conflict',
+      response: {
+        status: 409,
+        data: {
+          error: {
+            code: 'REMEDIATION_CYCLE_LOCK_HELD',
+            message: "Another remediation cycle (source: auto_mode_loop) currently holds this job's lock -- the loop cannot start yet.",
+          },
+        },
+      },
+    };
+
+    beforeEach(() => {
+      (toast.error as ReturnType<typeof vi.fn>).mockClear();
+    });
+
+    it('shows the Auto Mode message and keeps the dialog open with the typed reason kept when Mark reviewed hits the 409', async () => {
+      mockApi.post.mockRejectedValue(lockHeldError);
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+      fireEvent.click(screen.getByRole('radio', { name: /Acknowledged/ }));
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
+
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+      expect(toast.error).toHaveBeenCalledWith('Auto Mode is running on this job; try again when it finishes');
+      expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('the loop cannot start yet'));
+      // Dialog is still open, and the typed reason survived the error.
+      expect(screen.getByRole('button', { name: 'Save review' })).toBeInTheDocument();
+      expect(screen.getByLabelText(/Reason/)).toHaveValue('Looks correct.');
+    });
+
+    it('shows the Auto Mode message when Undo review hits the 409, and leaves the reviewed state as-is', async () => {
+      mockApi.delete.mockRejectedValue(lockHeldError);
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
+
+      await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+      expect(toast.error).toHaveBeenCalledWith('Auto Mode is running on this job; try again when it finishes');
+      // Still shown as reviewed -- the failed undo did not flip local state.
+      expect(screen.getByRole('button', { name: 'Undo review' })).toBeInTheDocument();
     });
   });
 

@@ -185,6 +185,29 @@ export function getRemediationCycleLockDetails(error: unknown): RemediationCycle
   return data.error.details ?? {};
 }
 
+/** User-facing copy for isAutoModeLockHeldError -- written for a human
+ * review write being rejected, not reused from the backend's own message
+ * (assertNotLocked's wording -- "the loop cannot start yet" -- was written
+ * for the OTHER caller, Auto Mode's own cycle trying to start over itself). */
+export const AUTO_MODE_LOCK_MESSAGE = 'Auto Mode is running on this job; try again when it finishes';
+
+/**
+ * True when `error` is the 409 the backend returns when Auto Mode's own
+ * apply-reaudit-analyze cycle holds the job's lock and rejects a human
+ * review write (approve/reject, mark/unmark reviewed, figure short-alt
+ * edit, auto-remediation/quick-fix on the legacy remediation-plan
+ * endpoints) -- see assertNotLocked, remediation-cycle-lock.service.ts
+ * (backend). Distinct from REMEDIATION_CYCLE_IN_PROGRESS
+ * (getRemediationCycleLockDetails above), which is returned when the
+ * write's OWN attempt to start a cycle collides with someone else's, not
+ * when Auto Mode holds the lock on this job.
+ */
+export function isAutoModeLockHeldError(error: unknown): boolean {
+  if (!axios.isAxiosError(error) || error.response?.status !== 409) return false;
+  const data = error.response.data as { error?: { code?: string } } | undefined;
+  return data?.error?.code === 'REMEDIATION_CYCLE_LOCK_HELD';
+}
+
 /** Human-readable label for what's currently holding the remediation-cycle lock. */
 export function remediationCycleSourceMessage(source: RemediationCycleSource | null | undefined): string {
   switch (source) {
