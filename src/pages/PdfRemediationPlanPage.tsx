@@ -28,7 +28,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { useRemediationPlan } from '@/hooks/usePdfRemediation';
 import { pdfRemediationService } from '@/services/pdf-remediation.service';
-import { isAutoModeLockHeldError, AUTO_MODE_LOCK_MESSAGE } from '@/services/api';
+import { isAutoModeLockHeldError, ANOTHER_FIX_RUNNING_MESSAGE } from '@/services/api';
 import { QuickFixModal } from '@/components/pdf/QuickFixModal';
 import { AutoFixButton } from '@/components/pdf/AutoFixButton';
 import { ReauditButton } from '@/components/pdf/ReauditButton';
@@ -126,7 +126,7 @@ export const PdfRemediationPlanPage: React.FC = () => {
       console.error('Auto-fix error:', err);
 
       if (isAutoModeLockHeldError(err)) {
-        toast.error(AUTO_MODE_LOCK_MESSAGE, { id: toastId });
+        toast.error(ANOTHER_FIX_RUNNING_MESSAGE, { id: toastId });
       } else {
         const error = err as {
           response?: {

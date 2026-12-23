@@ -59,10 +59,11 @@ describe('PdfRemediationPlanPage -- handleAutoFix 409 handling', () => {
     } as unknown as ReturnType<typeof useRemediationPlan>);
   });
 
-  // Backend PR #1129: this page's own handleAutoFix (a second call site for
+  // Backend PR #1131: this page's own handleAutoFix (a second call site for
   // executeAutoRemediation, alongside AutoFixButton) is rejected with a 409
-  // while Auto Mode's own cycle holds the job's lock.
-  it('shows the Auto Mode message, not the raw lock error, when "Fix Automatically" hits the 409', async () => {
+  // while another remediation cycle -- Auto Mode's own, or another
+  // auto-fix/quick-fix -- holds the job's lock.
+  it('shows the "another fix or Auto Mode" message, not the raw lock error, when "Fix Automatically" hits the 409', async () => {
     mockExecuteAutoRemediation.mockRejectedValue({
       isAxiosError: true,
       message: 'Conflict',
@@ -85,7 +86,7 @@ describe('PdfRemediationPlanPage -- handleAutoFix 409 handling', () => {
 
     await waitFor(() => expect(mockExecuteAutoRemediation).toHaveBeenCalledWith('job-1'));
     expect(toast.error).toHaveBeenCalledWith(
-      'Auto Mode is running on this job; try again when it finishes',
+      'Another fix or Auto Mode is running on this job; try again when it finishes',
       { id: 'toast-id' }
     );
     expect(toast.error).not.toHaveBeenCalledWith(

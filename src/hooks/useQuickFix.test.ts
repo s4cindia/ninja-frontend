@@ -44,9 +44,10 @@ describe('useQuickFix', () => {
     expect(toast.success).toHaveBeenCalledWith('Quick fix applied successfully');
   });
 
-  // Backend PR #1129: applyQuickFix is rejected with a 409 while Auto
-  // Mode's own cycle holds the job's lock.
-  it('shows the Auto Mode message, not a generic failure, when applyQuickFix hits the 409 lock-held error', async () => {
+  // Backend PR #1131: applyQuickFix is rejected with a 409 while another
+  // remediation cycle -- Auto Mode's own, or another auto-fix/quick-fix --
+  // holds the job's lock.
+  it('shows the "another fix or Auto Mode" message, not a generic failure, when applyQuickFix hits the 409 lock-held error', async () => {
     mockService.applyQuickFix.mockRejectedValue({
       isAxiosError: true,
       message: 'Conflict',
@@ -67,7 +68,7 @@ describe('useQuickFix', () => {
     });
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Auto Mode is running on this job; try again when it finishes');
+      expect(toast.error).toHaveBeenCalledWith('Another fix or Auto Mode is running on this job; try again when it finishes');
     });
     expect(toast.error).not.toHaveBeenCalledWith('Failed to apply quick fix');
   });

@@ -3,7 +3,7 @@ import { Button } from '../ui/Button';
 import { Loader2, Wand2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { usePdfAutoRemediation } from '../../hooks/usePdfRemediation';
-import { isAutoModeLockHeldError, AUTO_MODE_LOCK_MESSAGE } from '../../services/api';
+import { isAutoModeLockHeldError, ANOTHER_FIX_RUNNING_MESSAGE } from '../../services/api';
 
 interface AutoFixButtonProps {
   jobId: string;
@@ -37,7 +37,7 @@ export function AutoFixButton({ jobId, autoFixableCount, onSuccess }: AutoFixBut
       }
     } catch (error) {
       toast.error(
-        isAutoModeLockHeldError(error) ? AUTO_MODE_LOCK_MESSAGE : 'Failed to run auto-fix',
+        isAutoModeLockHeldError(error) ? ANOTHER_FIX_RUNNING_MESSAGE : 'Failed to run auto-fix',
         { id: toastId }
       );
     } finally {

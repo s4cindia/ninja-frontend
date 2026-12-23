@@ -29,9 +29,10 @@ describe('AutoFixButton', () => {
     expect(toast.success).toHaveBeenCalledWith('Successfully fixed 3 of 5 issues', { id: 'toast-id' });
   });
 
-  // Backend PR #1129: executeAutoRemediation is rejected with a 409 while
-  // Auto Mode's own cycle holds the job's lock.
-  it('shows the Auto Mode message, updating the same loading toast, when the backend 409s with the lock held', async () => {
+  // Backend PR #1131: executeAutoRemediation is rejected with a 409 while
+  // another remediation cycle -- Auto Mode's own, or another auto-fix/
+  // quick-fix -- holds the job's lock.
+  it('shows the "another fix or Auto Mode" message, updating the same loading toast, when the backend 409s with the lock held', async () => {
     mockExecuteAutoFix.mockRejectedValue({
       isAxiosError: true,
       message: 'Conflict',
@@ -51,7 +52,7 @@ describe('AutoFixButton', () => {
 
     await waitFor(() => expect(mockExecuteAutoFix).toHaveBeenCalled());
     expect(toast.error).toHaveBeenCalledWith(
-      'Auto Mode is running on this job; try again when it finishes',
+      'Another fix or Auto Mode is running on this job; try again when it finishes',
       { id: 'toast-id' }
     );
     expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('the loop cannot start yet'), expect.anything());
