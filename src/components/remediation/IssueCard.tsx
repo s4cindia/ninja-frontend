@@ -6,7 +6,7 @@ import { cn } from '@/utils/cn';
 import { Tooltip } from '../ui/Tooltip';
 import { SourceBadge } from '../audit';
 import { MarkReviewedDialog, type ReviewDecision } from './MarkReviewedDialog';
-import { api, getErrorMessage, getRemediationCycleLockDetails, remediationCycleSourceMessage, type RemediationCycleSource } from '@/services/api';
+import { api, getErrorMessage, getRemediationCycleLockDetails, isAutoModeLockHeldError, remediationCycleSourceMessage, AUTO_MODE_LOCK_MESSAGE, type RemediationCycleSource } from '@/services/api';
 import type { PdfAuditIssue } from '@/types/pdf.types';
 
 function formatTimestamp(iso: string): string {
@@ -305,6 +305,10 @@ export function IssueCard({
       queryClient.invalidateQueries({ queryKey: ['ai-analysis', jobId] });
     },
     onError: (err: unknown) => {
+      if (isAutoModeLockHeldError(err)) {
+        toast.error(AUTO_MODE_LOCK_MESSAGE);
+        return;
+      }
       const message = err instanceof Error ? err.message : 'Failed to update status';
       toast.error(message);
     },
@@ -413,7 +417,12 @@ export function IssueCard({
       setReviewDialogOpen(false);
       toast.success('Marked reviewed');
     },
-    onError: (err: unknown) => toast.error(getErrorMessage(err)),
+    // Dialog stays open (no setReviewDialogOpen here) and MarkReviewedDialog
+    // only resets its decision/reason on re-open, not on error -- the typed
+    // reason survives this toast so the operator can just retry.
+    onError: (err: unknown) => {
+      toast.error(isAutoModeLockHeldError(err) ? AUTO_MODE_LOCK_MESSAGE : getErrorMessage(err));
+    },
   });
 
   const unmarkReviewedMutation = useMutation({
@@ -430,7 +439,9 @@ export function IssueCard({
       pendingReviewFocusRef.current = 'trigger';
       toast.success('Review undone');
     },
-    onError: (err: unknown) => toast.error(getErrorMessage(err)),
+    onError: (err: unknown) => {
+      toast.error(isAutoModeLockHeldError(err) ? AUTO_MODE_LOCK_MESSAGE : getErrorMessage(err));
+    },
   });
 
   const isReviewed = !!aiSuggestion?.reviewedAt;

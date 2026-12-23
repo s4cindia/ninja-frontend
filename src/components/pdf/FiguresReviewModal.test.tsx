@@ -339,6 +339,29 @@ describe('FiguresReviewModal', () => {
     expect(screen.getByRole('status')).toHaveTextContent(message);
   });
 
+  // Backend PR #1129: a figure short-alt save is rejected with a 409 while
+  // Auto Mode's own cycle holds the job's lock.
+  it('shows the Auto Mode message, not the raw lock error, when the short alt save hits the 409', async () => {
+    mockShortAltMutateAsync.mockRejectedValue(new AxiosError('Conflict', '409', undefined, undefined, {
+      status: 409, statusText: '', headers: {}, config: { headers: new AxiosHeaders() },
+      data: {
+        success: false,
+        error: {
+          code: 'REMEDIATION_CYCLE_LOCK_HELD',
+          message: "Another remediation cycle (source: auto_mode_loop) currently holds this job's lock -- the loop cannot start yet.",
+        },
+      },
+    }));
+    await showAll([describedFigure()]);
+    await userEvent.type(screen.getByLabelText('Short alt text'), SHORT);
+    await userEvent.click(screen.getByRole('button', { name: 'Add short alt' }));
+
+    const message = 'Auto Mode is running on this job; try again when it finishes';
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('status')).toHaveTextContent(message);
+    expect(screen.queryByText(/the loop cannot start yet/)).not.toBeInTheDocument();
+  });
+
   it('uses the normal (PDF-writing) save once the long description is edited too', async () => {
     mockMutateAsync.mockResolvedValue({});
     await showAll([describedFigure()]);

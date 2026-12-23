@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { pdfRemediationService } from '../services/pdf-remediation.service';
+import { isAutoModeLockHeldError, ANOTHER_FIX_RUNNING_MESSAGE } from '../services/api';
 import toast from 'react-hot-toast';
 
 export function useQuickFix() {
@@ -40,8 +41,8 @@ export function useQuickFix() {
       // Invalidate remediation plan
       queryClient.invalidateQueries({ queryKey: ['pdf-remediation-plan', jobId] });
     },
-    onError: () => {
-      toast.error('Failed to apply quick fix');
+    onError: (err: unknown) => {
+      toast.error(isAutoModeLockHeldError(err) ? ANOTHER_FIX_RUNNING_MESSAGE : 'Failed to apply quick fix');
     },
   });
 

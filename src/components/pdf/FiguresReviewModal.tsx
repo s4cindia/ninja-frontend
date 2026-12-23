@@ -20,7 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { cn } from '@/utils/cn';
-import { getErrorMessage } from '@/services/api';
+import { getErrorMessage, isAutoModeLockHeldError, AUTO_MODE_LOCK_MESSAGE } from '@/services/api';
 import { apiErrorOf } from '@/services/epub-from-pdf.service';
 import { useFigures, useUpdateFigureAlt, useUpdateFigureShortAlt } from '@/hooks/useFigureAltReview';
 import { FigureCropPreview } from './FigureCropPreview';
@@ -232,8 +232,13 @@ function FigureEditRow({
       await onSaveShortAlt(altTrimmed);
       setAnnouncement(`Short alt saved for the figure on page ${figure.pageNumber}. The PDF and its certification are unchanged.`);
     } catch (err) {
-      // Shown as the API sends it (e.g. 409 ALT_NOT_LONG_DESCRIPTION).
-      const message = apiErrorOf(err)?.message || getErrorMessage(err) || 'The short alt could not be saved.';
+      // Shown as the API sends it (e.g. 409 ALT_NOT_LONG_DESCRIPTION), except
+      // Auto Mode's own lock, which gets a purpose-written message instead of
+      // assertNotLocked's "the loop cannot start yet" wording (written for a
+      // different caller -- see isAutoModeLockHeldError, api.ts).
+      const message = isAutoModeLockHeldError(err)
+        ? AUTO_MODE_LOCK_MESSAGE
+        : apiErrorOf(err)?.message || getErrorMessage(err) || 'The short alt could not be saved.';
       setShortAltError(message);
       setAnnouncement(message);
     } finally {
