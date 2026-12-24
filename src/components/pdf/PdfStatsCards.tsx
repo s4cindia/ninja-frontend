@@ -638,7 +638,7 @@ export function PdfStatsCards({
   const aiDetail = isAnalyzingAi ? (
     <div className="flex items-center gap-2 text-sm text-purple-700">
       <Loader2 className="h-4 w-4 animate-spin" />
-      Analyzing {aiProgress?.analyzed ?? 0} / {aiProgress?.total ?? '…'} issues…
+      Analyzing {aiProgress?.analyzed ?? 0} / {aiProgress?.total ?? '…'} suggestions…
     </div>
   ) : derived.aiTotal === 0 && !aiStats ? (
     <span className="text-xs text-gray-400">AI analysis not yet run</span>
