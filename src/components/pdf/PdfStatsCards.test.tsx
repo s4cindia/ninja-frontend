@@ -424,6 +424,35 @@ describe('PdfStatsCards — post-fix validation resolution rate', () => {
   });
 });
 
+describe('PdfStatsCards — AI Analysis in-progress label', () => {
+  beforeEach(() => {
+    // "ai" card defaults to expanded, but a prior test elsewhere in this
+    // file may have persisted a collapsed state to the same storage key.
+    localStorage.clear();
+  });
+
+  it('calls the in-progress count "suggestions", not "issues" (analyzed/total count AiAnalysis suggestions produced so far, not raw issues)', () => {
+    render(
+      <PdfStatsCards
+        autoTagInfo={null}
+        auditResult={mockAuditResult}
+        aiSuggestions={new Map()}
+        aiStats={null}
+        matterhornIssueCount={0}
+        isAnalyzingAi={true}
+        aiProgress={{ analyzed: 3, total: 10 }}
+        onViewAutoTagReport={vi.fn()}
+        onRetryAutoTag={vi.fn()}
+        isRetryingAutoTag={false}
+        jobId="job-1"
+      />
+    );
+
+    expect(screen.getByText('Analyzing 3 / 10 suggestions…')).toBeInTheDocument();
+    expect(screen.queryByText(/issues…/)).not.toBeInTheDocument();
+  });
+});
+
 describe('PdfStatsCards — AI coverage stats (stale-suggestion filtering)', () => {
   beforeEach(() => {
     localStorage.clear();
