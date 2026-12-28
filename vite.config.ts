@@ -1,13 +1,41 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath, URL } from 'node:url';
+import { execSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 
 // Detect environment
 const isReplit = process.env.REPL_ID !== undefined;
 
+// deploy-frontend-{staging,production}.yml never stamp the built bundle
+// with the commit they deployed, and the only record is each workflow's
+// own run history (no commit-to-live-bundle mapping otherwise exists) --
+// this writes a fetchable dist/version.json so "what's live right now"
+// is answerable from the deployed site itself. GITHUB_SHA is set by
+// every GitHub Actions job automatically; falls back to the local HEAD
+// commit for `npm run build` outside CI.
+function resolveCommitSha() {
+  if (process.env.GITHUB_SHA) return process.env.GITHUB_SHA;
+  try {
+    return execSync('git rev-parse HEAD').toString().trim();
+  } catch {
+    return 'unknown';
+  }
+}
+
 export default defineConfig({
   plugins: [
     react(),
+    {
+      name: 'version-stamp',
+      closeBundle() {
+        writeFileSync(
+          resolvePath(fileURLToPath(new URL('.', import.meta.url)), 'dist', 'version.json'),
+          JSON.stringify({ commit: resolveCommitSha(), builtAt: new Date().toISOString() }, null, 2)
+        );
+      },
+    },
     {
       name: 'csp-headers',
       configureServer(server) {
