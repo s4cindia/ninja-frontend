@@ -29,6 +29,7 @@ export default defineConfig({
     react(),
     {
       name: 'version-stamp',
+      apply: 'build',
       closeBundle() {
         writeFileSync(
           resolvePath(fileURLToPath(new URL('.', import.meta.url)), 'dist', 'version.json'),
