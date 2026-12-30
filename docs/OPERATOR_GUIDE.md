@@ -21,6 +21,8 @@ Two companion guides cover things this guide only touches briefly: the **Full QC
 - [Part 11 — Reference: Known-Fixed PAC Issue Categories](#part-11--reference-known-fixed-pac-issue-categories)
 - [Part 12 — Known Gaps / Open Items](#part-12--known-gaps--open-items)
 - [Part 13 — Feedback & Defect Reporting](#part-13--feedback--defect-reporting)
+- [Part 14 — Generating an EPUB from the Certified PDF](#part-14--generating-an-epub-from-the-certified-pdf)
+- [Part 15 — Logging Acceptance Results](#part-15--logging-acceptance-results)
 
 ---
 
@@ -233,6 +235,8 @@ From the sidebar, go to **PDF Accessibility** and upload the document. This kick
 
 If the document arrives with no real structure tags at all, you'll see the **"Auto-tagged: Seam-C (YOLO)"** badge next to the file name — Ninja built the structure tree from scratch. If it already had real tags (e.g. a clean InDesign export), you'll see **"Already tagged"** instead.
 
+> **If this is taking a while:** an untagged document is auto-tagged using a GPU-based zone detector that may need to start up from idle first. That start-up is normally well under 10 minutes, but a very large document's full detection pass (start-up plus the actual detection) can run close to 20 minutes — a background heartbeat keeps the job from being mistaken for stalled while this is happening. If the zone detector can't start, the platform tries its secondary tagger where one is configured for your tenant; otherwise it audits the document's original untagged content rather than failing the job.
+
 > **Full Auto Mode on for this job?** Auto Remediation (Step 3 below) already started on its own the moment the initial audit finished — there's nothing to click. Check the **Settings** button on the toolbar (Part 5.2) to see whether it's on for this job, and to change it.
 
 ### Step 2 — Decide: does the client supply their own alt text for this job?
@@ -431,6 +435,20 @@ A real rendered view of the actual page, not a placeholder.
 - For **alt-text**/**alt-text-improvement** suggestions specifically: the value renders in an **editable textarea** — this is how you substitute client-supplied text (Part 4, Step 2/6).
 - A failed suggestion with a recorded reason shows a **"Why did this fail?"** expandable link.
 
+**Reviewing held items.** Some alt-text/figure issues are deliberately held for a human decision rather than auto-applied or left as plain guidance — the issue code `ALT-TEXT-REVIEW-PENDING` (minor severity) marks these. A figure is held when something about it needs a judgment call the AI won't make alone (e.g. only part of a figure's region was described, a long description is missing, or the image is credit-only) — this is different from a Dismissed suggestion, which declines the gap outright rather than deferring it.
+
+A held item's card offers:
+- **Keep short alt** — keep the existing short alt text as-is; a deliberate "the current description is good enough" decision, not an acceptance of a gap.
+- **Approve & apply** — approve the AI-drafted suggestion (e.g. a long description) and write it in.
+- **Dismiss** — decline it; the gap is accepted, not resolved.
+- **Mark reviewed** — opens a dialog asking for a **Decision** (**Resolved** — fixed manually outside Ninja, e.g. in Acrobat Pro — or **Acknowledged** — reviewed and accepted as-is, no further action planned) plus a required reason. **Undo review** reverses this and reopens the item.
+
+If a figure's alt text is shared across more than one placement on the page (a multi-panel group), the issue message says so explicitly, and deciding — or marking reviewed, or undoing that mark — on any one panel applies the same outcome to every other open panel in that group, not just the one you acted on.
+
+`ALT-TEXT-REVIEW-PENDING` clears for a figure as soon as a decision is recorded (at the next audit), and disappears from the job's report entirely once every held figure — including every panel of every group — has one.
+
+> The separate **Figures** toolbar button (next to Review structure tags/QC Notes) opens its own review modal with slightly different wording for the same idea: **"Keep current alt"** is that modal's version of **Keep short alt**, and **"Apply draft"** is its version of **Approve & apply**.
+
 **Bulk Apply Fixes (N)** → **Apply All Approved** dialog: shows scope ("Apply N suggestions... X approved, Y awaiting review"), a **"Also include N suggestions awaiting review"** checkbox (skips the pending-review step too), Confirm/Cancel, and a results screen reporting success/failure counts (auto-closes, longer delay if there were failures so you have time to read them). This also triggers an automatic post-fix verification re-audit.
 
 ### 5.7 — Create Remediation Plan
@@ -627,3 +645,50 @@ Everything filed is visible to the whole team at **Admin → Feedback** (or the 
 ### When to use this vs. something else
 
 This is the right channel for anything about how the platform itself behaves — a bug, a UI problem, an inaccurate audit finding, or a suggestion. It is **not** a replacement for a job's own Team Review verdict (Part 2's QC gate) — that's specifically about one document's own accessibility quality, not the platform.
+
+---
+
+## Part 14 — Generating an EPUB from the Certified PDF
+
+Once a PDF has been through remediation, Ninja can generate an EPUB from that same certified content (the "equivalent EPUB export" mentioned alongside **Download AI-Fixed PDF** in Part 2 — the same QC Shipment Gate block applies to both: a job's most recent Team Review verdict of **Needs Correction** blocks this export too).
+
+**A real ISBN is required.** The ISBN you supply is checksum-validated (a real ISBN-13, not a placeholder or malformed value) — an invalid one is rejected outright rather than accepted and generated anyway. Nothing generates a substitute ISBN on your behalf: without a valid one, the EPUB can't be released.
+
+**Both EPUBCheck and Ace (the EPUB accessibility checker) run against the generated file** — once when it's first built, and again when it's released, so a problem introduced between those two points is still caught.
+
+**Ace can time out on very large EPUBs; release is then blocked** rather than treated as a silent pass. If you hit this, the practical options are reducing what the EPUB has to carry (e.g. especially image-heavy sections) or trying again — not re-submitting the exact same file unchanged and expecting a different result.
+
+---
+
+## Part 15 — Logging Acceptance Results
+
+This is a manual convention your organization follows for recording acceptance/QC runs. It lives outside Ninja itself, in your organization's own document library — not inside either of Ninja's own repositories, and not generated by any built-in Ninja feature.
+
+**Folder structure.** Per title, per run: `<Title ID>/R<nn>/`, containing exactly seven subfolders:
+
+| Subfolder | Holds |
+|---|---|
+| **01-Run notes** | Notes for the run itself |
+| **02-Output** | The remediated and certified PDFs |
+| **03-PAC** | The PAC report |
+| **04-Acrobat** | The Acrobat report |
+| **05-EPUB** | The EPUB, its EPUBCheck result, and its Ace result |
+| **06-Manual** | Reading-order and screen-reader notes |
+| **07-Findings** | Screenshots, named `<Finding ID>_p<printed page>.png` |
+
+File naming throughout: `<TitleID>-<Org>-R<nn>_<what>.<ext>`.
+
+**Run index.** One row per run, recording: run ID, dates, the input file's SHA-256, the Ninja build used, tenant settings, job ID, starting and final score, how many Auto Mode rounds ran, hand fixes made, output file hashes, the PAC/Acrobat/EPUB results, and the run's verdict.
+
+**Findings log.** One row per finding, recording: finding ID (`<Run ID>-F<nn>`), page, observation, expected (with the rule it's checked against), evidence, severity, class, and status.
+
+**Severity levels:**
+- **Blocking** — content is lost or hidden, a checker itself errors, an alt text is wrong, or a job can't finish.
+- **Major** — wrong structure a screen-reader user would actually notice.
+- **Minor** — cosmetic or advisory.
+
+**Rules:**
+- Only registered inputs are used, checked against their recorded SHA-256.
+- Never save a PDF from inside Acrobat — doing so can silently alter it.
+- A second upload of the same title is a new run, not a continuation of the old one.
+- Evidence stays in the organization's own document library — never email or chat.
