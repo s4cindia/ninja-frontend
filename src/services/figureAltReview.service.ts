@@ -8,17 +8,43 @@
 
 import { api } from './api';
 import type {
-  FigureAltReviewItem,
+  FigureListResponse,
+  FigureReviewDecisionRequest,
+  FigureReviewDecisionResponse,
   UpdateFigureAltRequest,
   UpdateFigureAltResponse,
   UpdateFigureShortAltRequest,
   UpdateFigureShortAltResponse,
 } from '@/types/figureAltReview.types';
 
-/** GET /pdf/:jobId/figures -- every Figure in the job's current output. */
-export async function getFigures(jobId: string): Promise<FigureAltReviewItem[]> {
+/**
+ * GET /pdf/:jobId/figures -- every Figure in the job's current output, plus
+ * the open reviews whose figure is no longer in it.
+ */
+export async function getFigures(jobId: string): Promise<FigureListResponse> {
   const response = await api.get(`/pdf/${encodeURIComponent(jobId)}/figures`);
-  return response.data.data.figures;
+  const data = response.data.data;
+  return { figures: data.figures, orphanedReviews: data.orphanedReviews ?? [] };
+}
+
+/**
+ * PUT /pdf/:jobId/figure-reviews/:imageId/decision -- records 'kept' (the
+ * PDF's alt stays) or 'dismissed' (an orphaned review), database only: the
+ * PDF is not written. `imageId` is the review's own id (review.imageId),
+ * not the figure's ref. 409 REVIEW_FIGURE_PRESENT / REVIEW_FIGURE_GONE when
+ * the decision doesn't fit the figure, or while a remediation cycle holds
+ * the job's lock.
+ */
+export async function decideFigureReview(
+  jobId: string,
+  imageId: string,
+  payload: FigureReviewDecisionRequest
+): Promise<FigureReviewDecisionResponse> {
+  const response = await api.put(
+    `/pdf/${encodeURIComponent(jobId)}/figure-reviews/${encodeURIComponent(imageId)}/decision`,
+    payload
+  );
+  return response.data.data;
 }
 
 /** PUT /pdf/:jobId/figures/:ref/alt -- writes an operator-edited alt text. */
@@ -56,4 +82,5 @@ export const figureAltReviewService = {
   getFigures,
   updateFigureAlt,
   updateFigureShortAlt,
+  decideFigureReview,
 };
