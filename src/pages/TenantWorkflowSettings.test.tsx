@@ -219,6 +219,7 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     await waitFor(() => {
       expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith({
         altTextMode: 'guidance-only',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'apply-to-pdf',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'apply-to-pdf',
@@ -286,6 +287,56 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     });
   });
 
+  it('shows the four auto-apply thresholds, with Off as the default for a backend that sends none', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+
+    render(<TenantWorkflowSettings />);
+
+    const select = await screen.findByLabelText('Auto-apply AI alt text') as HTMLSelectElement;
+    expect(select.value).toBe('OFF');
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ['OFF', 'Off — apply all drafts not held for another reason'],
+      ['HIGH', 'High only — 90% confidence or more'],
+      ['HIGH_MEDIUM', 'High and medium — 70% confidence or more'],
+      ['NEVER', 'Never — hold every AI draft for review'],
+    ]);
+  });
+
+  it('is read-only (disabled) for a non-admin, reflecting the loaded auto-apply threshold', async () => {
+    setCurrentUser({ role: 'OPERATOR' });
+    mockService.getAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ altTextAutoApplyThreshold: 'HIGH_MEDIUM' }));
+
+    render(<TenantWorkflowSettings />);
+
+    const select = await screen.findByLabelText('Auto-apply AI alt text') as HTMLSelectElement;
+    expect(select.value).toBe('HIGH_MEDIUM');
+    expect(select).toBeDisabled();
+  });
+
+  it('enables Save when only the auto-apply threshold changes, and saves it with the other fields', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    mockService.updateAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ altTextAutoApplyThreshold: 'NEVER' }));
+
+    render(<TenantWorkflowSettings />);
+
+    const saveButton = await screen.findByRole('button', { name: /Save PDF AI Remediation Settings/ });
+    expect(saveButton).toBeDisabled();
+
+    const select = screen.getByLabelText('Auto-apply AI alt text') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'NEVER' } });
+    expect(saveButton).not.toBeDisabled();
+    fireEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith(expect.objectContaining({
+        altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'NEVER',
+      }));
+    });
+    await waitFor(() => expect(saveButton).toBeDisabled());
+    expect(select.value).toBe('NEVER');
+  });
+
   it('enables the Save button when only a link toggle differs from the saved value', async () => {
     setCurrentUser({ role: 'ADMIN' });
 
@@ -342,6 +393,7 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     await waitFor(() => {
       expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith({
         altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
@@ -396,6 +448,7 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     await waitFor(() => {
       expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith({
         altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
@@ -450,6 +503,7 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     await waitFor(() => {
       expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith({
         altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
