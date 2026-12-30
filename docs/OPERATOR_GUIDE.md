@@ -447,7 +447,7 @@ If a figure's alt text is shared across more than one placement on the page (a m
 
 `ALT-TEXT-REVIEW-PENDING` clears for a figure as soon as a decision is recorded (at the next audit), and disappears from the job's report entirely once every held figure — including every panel of every group — has one.
 
-> The separate **Figures** toolbar button (next to Review structure tags/QC Notes) opens its own review modal with slightly different wording for the same idea: **"Keep current alt"** is that modal's version of **Keep short alt**, and **"Apply draft"** is its version of **Approve & apply**.
+> The decisions above (Keep short alt, Approve & apply, Mark reviewed/Undo review) are made on each held item's own card, where it appears in the issue list. The separate **Figures** toolbar button (next to Review structure tags/QC Notes) is a different tool: a per-figure editor for the short alt and long description text themselves, with a "Needs attention"/"All" filter — useful for touching up wording, but it doesn't hold the Keep/Approve/Dismiss/Mark reviewed decisions described above.
 
 **Bulk Apply Fixes (N)** → **Apply All Approved** dialog: shows scope ("Apply N suggestions... X approved, Y awaiting review"), a **"Also include N suggestions awaiting review"** checkbox (skips the pending-review step too), Confirm/Cancel, and a results screen reporting success/failure counts (auto-closes, longer delay if there were failures so you have time to read them). This also triggers an automatic post-fix verification re-audit.
 
