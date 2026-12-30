@@ -5,6 +5,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { figureAltReviewService } from '@/services/figureAltReview.service';
+import { apiErrorOf } from '@/services/epub-from-pdf.service';
 import type {
   FigureReviewDecisionRequest,
   UpdateFigureAltRequest,
@@ -12,6 +13,9 @@ import type {
 } from '@/types/figureAltReview.types';
 
 const FIGURES_KEY = (jobId: string) => ['pdf-figures', jobId] as const;
+
+/** 409s meaning the figures list is out of date: the figure has gone, or is back. */
+const STALE_FIGURE_CODES = new Set(['REVIEW_FIGURE_GONE', 'REVIEW_FIGURE_PRESENT']);
 
 /**
  * Every Figure in the job's current output, with its current alt text,
@@ -73,6 +77,13 @@ export function useDecideFigureReview(jobId: string | undefined) {
     onSuccess: () => {
       if (!jobId) return;
       queryClient.invalidateQueries({ queryKey: FIGURES_KEY(jobId) });
+    },
+    // A stale list: refetch so the figure moves to (or out of) the orphaned
+    // reviews. The error still reaches the caller, which shows its message.
+    onError: (err) => {
+      if (!jobId) return;
+      const code = apiErrorOf(err)?.code;
+      if (code && STALE_FIGURE_CODES.has(code)) queryClient.invalidateQueries({ queryKey: FIGURES_KEY(jobId) });
     },
   });
 }

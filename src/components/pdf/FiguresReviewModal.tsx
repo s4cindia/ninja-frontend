@@ -197,7 +197,7 @@ export function FiguresReviewModal({ isOpen, onClose, jobId, pdfUrl, disabled, d
                   // The save decides an open review too ('applied'/'edited', server-side).
                   toast.success(figure.review?.pending ? REVIEW_DECISION_SAVED_MESSAGE : 'Alt text saved');
                 } catch (err) {
-                  toast.error(getErrorMessage(err));
+                  toast.error(figure.review?.pending ? reviewErrorMessage(err) : getErrorMessage(err));
                   throw err;
                 }
               }}
@@ -326,14 +326,23 @@ function FigureEditRow({
   const handleSave = async () => {
     if (validationError || disabled) return;
     setSaving(true);
+    if (reviewPending) setReviewError(null);
     try {
       await onSave({ alt: altTrimmed, longDescription: longDescriptionTrimmed || undefined });
       setAnnouncement(`Alt text saved for the figure on page ${figure.pageNumber}.`);
     } catch (err) {
       // onSave already toasts the error -- this is the same message, read
       // aloud for anyone relying on a screen reader instead of (or as well
-      // as) the toast.
-      setAnnouncement(getErrorMessage(err));
+      // as) the toast. While a review is open it is also shown in the
+      // review panel, worded as reviewErrorMessage words it (Apply draft
+      // does the same).
+      if (reviewPending) {
+        const message = reviewErrorMessage(err);
+        setReviewError(message);
+        setAnnouncement(message);
+      } else {
+        setAnnouncement(getErrorMessage(err));
+      }
     } finally {
       setSaving(false);
     }
@@ -369,6 +378,18 @@ function FigureEditRow({
       setAnnouncement(message);
     } finally {
       setDeciding(null);
+    }
+  };
+
+  // Copies the held draft (and its long description) into the editor, to
+  // change before Edit and apply. "In the PDF now" still shows the PDF's alt.
+  const handleEditDraft = () => {
+    if (!draft) return;
+    setAlt(draft);
+    setShortAltError(null);
+    if (draftLongDescription) {
+      setLongDescription(draftLongDescription);
+      setShowLongDescription(true);
     }
   };
 
@@ -452,6 +473,9 @@ function FigureEditRow({
                   <Button variant="secondary" size="sm" onClick={handleApplyDraft} disabled={disabled || busy || !!draftProblem}>
                     {deciding === 'apply' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-label="Applying the draft" /> : 'Apply draft'}
                   </Button>
+                  <Button variant="outline" size="sm" onClick={handleEditDraft} disabled={disabled || busy || !draft}>
+                    Edit draft
+                  </Button>
                   <span className="text-gray-500">Or change the text below and select Edit and apply.</span>
                 </div>
               </>
@@ -482,8 +506,18 @@ function FigureEditRow({
           {figure.altIsLongDescription && (
             <p id={noteId} className="mt-0.5 text-xs text-gray-600">
               {figure.shortAlt ? '' : 'No short alt yet: the long description is used as the alt text. '}
-              A short alt for this figure is stored in Ninja only: it doesn&apos;t change the PDF or its certification. The EPUB
-              uses it as the image&apos;s alt text, with the long description under it.
+              {reviewPending ? (
+                <>
+                  While this figure&apos;s review is open, Edit and apply saves the short alt through the PDF alt editor: it
+                  writes the PDF, so the file changes and a certification of the earlier file no longer matches it. The EPUB
+                  uses the short alt as the image&apos;s alt text, with the long description under it.
+                </>
+              ) : (
+                <>
+                  A short alt for this figure is stored in Ninja only: it doesn&apos;t change the PDF or its certification. The
+                  EPUB uses it as the image&apos;s alt text, with the long description under it.
+                </>
+              )}
             </p>
           )}
         </div>

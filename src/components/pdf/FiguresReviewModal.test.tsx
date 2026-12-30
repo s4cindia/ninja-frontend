@@ -570,6 +570,58 @@ describe('FiguresReviewModal alt-text reviews (D7)', () => {
     expect(mockShortAltMutateAsync).not.toHaveBeenCalled();
   });
 
+  it('says a short-alt edit writes the PDF while a review is open, and is Ninja-only otherwise', async () => {
+    const LONG_TEXT = 'Synthetic long description in the PDF.';
+    const longAltFigure = {
+      alt: LONG_TEXT, pdfAlt: LONG_TEXT, shortAlt: null, longDescription: LONG_TEXT, longDescriptionSource: 'edit' as const,
+      hasLongDescription: true, altIsLongDescription: true,
+    };
+    await showReviews([
+      pendingFigure({ ...longAltFigure }),
+      createFigure({ ...longAltFigure, ref: '30-0', pageNumber: 3, review: openReview({ imageId: 'img_p3_1', decision: 'kept', pending: false }) }),
+    ]);
+    const pendingNote = screen.getByText(/Edit and apply saves the short alt through the PDF alt editor/);
+    expect(pendingNote).toHaveTextContent('it writes the PDF');
+    expect(pendingNote).not.toHaveTextContent("doesn't change the PDF");
+
+    await userEvent.click(screen.getByRole('button', { name: /^All/ }));
+    const notes = screen.getAllByText(/stored in Ninja only: it doesn't change the PDF or its certification/);
+    expect(notes).toHaveLength(1);
+    expect(screen.getAllByText(/Edit and apply saves the short alt through the PDF alt editor/)).toHaveLength(1);
+  });
+
+  it('copies the held draft into the editor with Edit draft, leaving the PDF alt as it is, and applies the edit', async () => {
+    const OVER_LIMIT = `Synthetic draft ${'y'.repeat(120)}`;
+    mockMutateAsync.mockResolvedValue({});
+    await showReviews([pendingFigure({
+      draftShortAlt: OVER_LIMIT, longDescription: 'Synthetic held long description.', hasLongDescription: true, longDescriptionSource: 'ai',
+    })]);
+    expect(screen.getByRole('button', { name: 'Apply draft' })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit draft' }));
+    const textarea = screen.getByLabelText('Short alt text');
+    expect(textarea).toHaveValue(OVER_LIMIT);
+    expect(screen.getByLabelText('Long description')).toHaveValue('Synthetic held long description.');
+    const inPdfNow = screen.getByText('In the PDF now').parentElement!;
+    expect(within(inPdfNow).getByText('Synthetic alt in the PDF')).toBeInTheDocument();
+    // Over the limit: shortened first, then applied.
+    expect(screen.getByRole('button', { name: 'Edit and apply' })).toBeDisabled();
+
+    await userEvent.clear(textarea);
+    await userEvent.type(textarea, 'Synthetic draft, shortened');
+    const apply = screen.getByRole('button', { name: 'Edit and apply' });
+    expect(apply).toBeEnabled();
+    await userEvent.click(apply);
+    expect(mockMutateAsync).toHaveBeenCalledWith({
+      ref: '20-0', payload: { alt: 'Synthetic draft, shortened', longDescription: 'Synthetic held long description.' },
+    });
+  });
+
+  it('disables Edit draft when no draft is stored', async () => {
+    await showReviews([pendingFigure({ draftShortAlt: null })]);
+    expect(screen.getByRole('button', { name: 'Edit draft' })).toBeDisabled();
+  });
+
   it('dismisses an orphaned review through the decision endpoint', async () => {
     mockDecideMutateAsync.mockResolvedValue({ imageId: 'figure_p9_4', decision: 'dismissed' });
     await showReviews([], [orphan()]);
