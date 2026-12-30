@@ -12,6 +12,12 @@
  * Ninja only, so the two are separate fields here. For a figure whose /Alt
  * is its long description, changing only the short alt is saved in Ninja
  * (PUT .../short-alt) without touching the PDF or its certification.
+ *
+ * Alt-text reviews (D7): when analysis holds an alt-text item for a person,
+ * the figure's review stays open (ALT-TEXT-REVIEW-PENDING in the audit)
+ * until someone keeps the PDF's alt, applies the held draft, or edits and
+ * applies their own. Reviews whose figure is gone from the PDF are listed
+ * separately and can only be dismissed.
  */
 import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
@@ -22,12 +28,21 @@ import { Badge } from '@/components/ui/Badge';
 import { cn } from '@/utils/cn';
 import { getErrorMessage, isAutoModeLockHeldError, AUTO_MODE_LOCK_MESSAGE } from '@/services/api';
 import { apiErrorOf } from '@/services/epub-from-pdf.service';
-import { useFigures, useUpdateFigureAlt, useUpdateFigureShortAlt } from '@/hooks/useFigureAltReview';
+import {
+  useDecideFigureReview,
+  useFigures,
+  useUpdateFigureAlt,
+  useUpdateFigureShortAlt,
+} from '@/hooks/useFigureAltReview';
+import { formatRelativeTime } from '@/utils/jobHelpers';
 import { FigureCropPreview } from './FigureCropPreview';
 import {
   FIGURE_ALT_MAX_LENGTH,
   FIGURE_LONG_DESCRIPTION_MAX_LENGTH,
+  reviewCauseLabel,
   type FigureAltReviewItem,
+  type FigureReviewDecision,
+  type OrphanedFigureReview,
 } from '@/types/figureAltReview.types';
 
 interface FiguresReviewModalProps {
@@ -43,18 +58,62 @@ interface FiguresReviewModalProps {
 }
 
 function needsAttention(item: FigureAltReviewItem): boolean {
-  return item.flags.missing || item.flags.generic || item.flags.short || item.flags.onManualReviewList;
+  return item.flags.missing || item.flags.generic || item.flags.short || item.flags.onManualReviewList || !!item.flags.reviewPending;
 }
 
+function isReviewPending(item: FigureAltReviewItem): boolean {
+  return !!item.flags.reviewPending;
+}
+
+/** Shown after any review decision: the audit issue isn't re-run here. */
+export const REVIEW_DECISION_SAVED_MESSAGE = 'Decision saved; clears at the next audit';
+
+/**
+ * The message for a failed review decision: Auto Mode's own lock gets its
+ * purpose-written copy (see isAutoModeLockHeldError); anything else
+ * (REMEDIATION_CYCLE_IN_PROGRESS, REVIEW_FIGURE_PRESENT/GONE, 404) is shown
+ * as the API sends it.
+ */
+function reviewErrorMessage(err: unknown): string {
+  if (isAutoModeLockHeldError(err)) return AUTO_MODE_LOCK_MESSAGE;
+  return apiErrorOf(err)?.message || getErrorMessage(err) || 'The decision could not be saved.';
+}
+
+const DECISION_LABELS: Record<FigureReviewDecision, string> = {
+  kept: 'Kept the current alt',
+  applied: 'Applied the draft',
+  edited: 'Edited and applied',
+  dismissed: 'Dismissed',
+};
+
 export function FiguresReviewModal({ isOpen, onClose, jobId, pdfUrl, disabled, disabledMessage }: FiguresReviewModalProps) {
-  const [filter, setFilter] = useState<'needs-attention' | 'all'>('needs-attention');
+  const [filter, setFilter] = useState<'needs-attention' | 'review' | 'all'>('needs-attention');
   const figuresQuery = useFigures(jobId, { enabled: isOpen });
   const updateFigureAlt = useUpdateFigureAlt(jobId);
   const updateFigureShortAlt = useUpdateFigureShortAlt(jobId);
+  const decideFigureReview = useDecideFigureReview(jobId);
 
-  const figures = useMemo(() => figuresQuery.data ?? [], [figuresQuery.data]);
+  const figures = useMemo(() => figuresQuery.data?.figures ?? [], [figuresQuery.data]);
+  const orphanedReviews = useMemo(() => figuresQuery.data?.orphanedReviews ?? [], [figuresQuery.data]);
   const attentionCount = useMemo(() => figures.filter(needsAttention).length, [figures]);
-  const visibleFigures = filter === 'needs-attention' ? figures.filter(needsAttention) : figures;
+  const pendingFigures = useMemo(
+    () => figures.filter(isReviewPending).sort((a, b) => a.pageNumber - b.pageNumber),
+    [figures]
+  );
+  const reviewCount = pendingFigures.length + orphanedReviews.length;
+  const visibleFigures =
+    filter === 'needs-attention' ? figures.filter(needsAttention) : filter === 'review' ? pendingFigures : figures;
+
+  // Throws after toasting, so the row can read the same message aloud.
+  const decide = async (imageId: string, decision: 'kept' | 'dismissed') => {
+    try {
+      await decideFigureReview.mutateAsync({ imageId, payload: { decision } });
+      toast.success(REVIEW_DECISION_SAVED_MESSAGE);
+    } catch (err) {
+      toast.error(reviewErrorMessage(err));
+      throw err;
+    }
+  };
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -84,6 +143,13 @@ export function FiguresReviewModal({ isOpen, onClose, jobId, pdfUrl, disabled, d
             Needs attention ({attentionCount})
           </Button>
           <Button
+            variant={filter === 'review' ? 'secondary' : 'outline'}
+            size="sm"
+            onClick={() => setFilter('review')}
+          >
+            Waiting for review ({reviewCount})
+          </Button>
+          <Button
             variant={filter === 'all' ? 'secondary' : 'outline'}
             size="sm"
             onClick={() => setFilter('all')}
@@ -107,34 +173,60 @@ export function FiguresReviewModal({ isOpen, onClose, jobId, pdfUrl, disabled, d
             </div>
           )}
 
-          {!figuresQuery.isLoading && !figuresQuery.isError && visibleFigures.length === 0 && (
+          {!figuresQuery.isLoading && !figuresQuery.isError && visibleFigures.length === 0 &&
+            !(filter === 'review' && orphanedReviews.length > 0) && (
             <p className="text-sm text-gray-400 text-center py-8">
-              {filter === 'needs-attention' ? 'No figures need attention.' : 'No figures found in this document.'}
+              {filter === 'needs-attention'
+                ? 'No figures need attention.'
+                : filter === 'review'
+                  ? 'No figures are waiting for review.'
+                  : 'No figures found in this document.'}
             </p>
           )}
 
           {visibleFigures.map((figure) => (
             <FigureEditRow
               // Remounts with fresh drafts once a save's refetch changes what is stored.
-              key={`${figure.ref}:${figure.pdfAlt}:${figure.shortAlt}:${figure.longDescription}`}
+              key={`${figure.ref}:${figure.pdfAlt}:${figure.shortAlt}:${figure.longDescription}:${figure.review?.decision ?? ''}`}
               figure={figure}
               pdfUrl={pdfUrl}
               disabled={disabled}
               onSave={async (payload) => {
                 try {
                   await updateFigureAlt.mutateAsync({ ref: figure.ref, payload });
-                  toast.success('Alt text saved');
+                  // The save decides an open review too ('applied'/'edited', server-side).
+                  toast.success(figure.review?.pending ? REVIEW_DECISION_SAVED_MESSAGE : 'Alt text saved');
                 } catch (err) {
                   toast.error(getErrorMessage(err));
                   throw err;
                 }
               }}
+              onKeep={(imageId) => decide(imageId, 'kept')}
               onSaveShortAlt={async (shortAlt) => {
                 await updateFigureShortAlt.mutateAsync({ ref: figure.ref, payload: { shortAlt } });
                 toast.success('Short alt saved');
               }}
             />
           ))}
+
+          {filter === 'review' && orphanedReviews.length > 0 && (
+            <section aria-labelledby="orphaned-reviews-heading" className="pt-2 space-y-2">
+              <h3 id="orphaned-reviews-heading" className="text-sm font-semibold text-gray-700">
+                Reviews for figures no longer in the PDF ({orphanedReviews.length})
+              </h3>
+              <p className="text-xs text-gray-500">
+                These figures were re-tagged, merged or removed after their review opened. Dismiss a review to close it.
+              </p>
+              {orphanedReviews.map((review) => (
+                <OrphanedReviewRow
+                  key={review.imageId}
+                  review={review}
+                  disabled={disabled}
+                  onDismiss={() => decide(review.imageId, 'dismissed')}
+                />
+              ))}
+            </section>
+          )}
         </div>
 
         <div className="flex justify-end pt-3 border-t">
@@ -150,6 +242,7 @@ const FLAG_LABELS: { key: keyof FigureAltReviewItem['flags']; label: string; var
   { key: 'generic', label: 'Generic alt text', variant: 'warning' },
   { key: 'short', label: 'Very short', variant: 'warning' },
   { key: 'onManualReviewList', label: 'Flagged for manual review', variant: 'info' },
+  { key: 'reviewPending', label: 'Waiting for review', variant: 'warning' },
 ];
 
 const LONG_DESCRIPTION_SOURCE: Record<'edit' | 'ai', string> = {
@@ -163,6 +256,7 @@ function FigureEditRow({
   disabled,
   onSave,
   onSaveShortAlt,
+  onKeep,
 }: {
   figure: FigureAltReviewItem;
   pdfUrl: string;
@@ -170,6 +264,8 @@ function FigureEditRow({
   onSave: (payload: { alt: string; longDescription?: string }) => Promise<void>;
   /** Stores the short alt in Ninja only (no PDF write). */
   onSaveShortAlt: (shortAlt: string) => Promise<void>;
+  /** Closes the figure's open review as 'kept' (database only). */
+  onKeep: (imageId: string) => Promise<void>;
 }) {
   // With /Alt holding the long description, the short alt is only what is
   // stored for it -- never the long text (that was the reload bug).
@@ -181,14 +277,33 @@ function FigureEditRow({
   const [saving, setSaving] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const [shortAltError, setShortAltError] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState<'keep' | 'apply' | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  const review = figure.review ?? null;
+  const reviewPending = !!review?.pending;
+  const draft = figure.draftShortAlt?.trim() ?? '';
+  const draftLongDescription = figure.longDescription?.trim() ?? '';
+  // Apply draft writes exactly the held texts, so they must fit the limits
+  // the alt editor enforces; an over-limit draft is edited, then applied.
+  const draftProblem = !draft
+    ? 'No draft is stored for this figure: keep the current alt, or edit and apply your own.'
+    : draft.length > FIGURE_ALT_MAX_LENGTH
+      ? `The draft is over ${FIGURE_ALT_MAX_LENGTH} characters: edit it below, then apply.`
+      : draftLongDescription.length > FIGURE_LONG_DESCRIPTION_MAX_LENGTH
+        ? `The long description is over ${FIGURE_LONG_DESCRIPTION_MAX_LENGTH} characters: edit it below, then apply.`
+        : null;
+  const busy = saving || deciding !== null;
 
   const altTrimmed = alt.trim();
   const longDescriptionTrimmed = longDescription.trim();
   const shortChanged = altTrimmed !== initialShort.trim();
   const longChanged = longDescriptionTrimmed !== initialLong.trim();
   // Only the short alt changed on a figure whose /Alt is its long
-  // description: saved in Ninja only, the PDF is left as certified.
-  const shortAltOnly = figure.altIsLongDescription && !longChanged;
+  // description: saved in Ninja only, the PDF is left as certified. Not
+  // while a review is open: that save wouldn't decide it, so Edit and apply
+  // goes through the alt endpoint, which does.
+  const shortAltOnly = figure.altIsLongDescription && !longChanged && !reviewPending;
   const validationError =
     altTrimmed.length === 0
       ? figure.altIsLongDescription ? 'Short alt text is required.' : 'Alt text is required.'
@@ -221,6 +336,39 @@ function FigureEditRow({
       setAnnouncement(getErrorMessage(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleKeep = async () => {
+    if (!review || disabled) return;
+    setDeciding('keep');
+    setReviewError(null);
+    try {
+      await onKeep(review.imageId);
+      setAnnouncement(`Kept the current alt for the figure on page ${figure.pageNumber}. ${REVIEW_DECISION_SAVED_MESSAGE}.`);
+    } catch (err) {
+      const message = reviewErrorMessage(err);
+      setReviewError(message);
+      setAnnouncement(message);
+    } finally {
+      setDeciding(null);
+    }
+  };
+
+  const handleApplyDraft = async () => {
+    if (!reviewPending || draftProblem || disabled) return;
+    setDeciding('apply');
+    setReviewError(null);
+    try {
+      // The backend records 'applied' when these are the held texts.
+      await onSave({ alt: draft, longDescription: draftLongDescription || undefined });
+      setAnnouncement(`Applied the draft for the figure on page ${figure.pageNumber}. ${REVIEW_DECISION_SAVED_MESSAGE}.`);
+    } catch (err) {
+      const message = reviewErrorMessage(err);
+      setReviewError(message);
+      setAnnouncement(message);
+    } finally {
+      setDeciding(null);
     }
   };
 
@@ -262,6 +410,61 @@ function FigureEditRow({
           )}
         </div>
 
+        {review && (
+          <div
+            className={cn(
+              'rounded-md border p-2 space-y-2 text-xs',
+              reviewPending ? 'border-amber-200 bg-amber-50' : 'border-gray-200 bg-gray-50'
+            )}
+          >
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-semibold text-gray-700">{reviewPending ? 'Alt-text review' : 'Review decided'}</span>
+              <Badge variant={reviewPending ? 'warning' : 'default'} size="sm">{reviewCauseLabel(review.cause)}</Badge>
+              {review.openedAt && <span className="text-gray-500">Opened {formatRelativeTime(review.openedAt)}</span>}
+            </div>
+
+            {reviewPending ? (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <p className="font-medium text-gray-600">In the PDF now</p>
+                    <p className="text-gray-800 break-words">
+                      {figure.pdfAlt === null ? 'No alt text' : figure.pdfAlt.trim() === '' ? 'Marked decorative (empty alt)' : figure.pdfAlt}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="font-medium text-gray-600">Held draft</p>
+                    <p className="text-gray-800 break-words">{draft || 'No draft stored'}</p>
+                  </div>
+                </div>
+                {draftLongDescription && (
+                  <div>
+                    <p className="font-medium text-gray-600">Long description</p>
+                    <p className="text-gray-800 whitespace-pre-wrap break-words">{draftLongDescription}</p>
+                  </div>
+                )}
+                {draftProblem && <p className="text-gray-600">{draftProblem}</p>}
+                {reviewError && <p role="alert" className="text-red-600">{reviewError}</p>}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button variant="outline" size="sm" onClick={handleKeep} disabled={disabled || busy}>
+                    {deciding === 'keep' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-label="Keeping the current alt" /> : 'Keep current alt'}
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={handleApplyDraft} disabled={disabled || busy || !!draftProblem}>
+                    {deciding === 'apply' ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-label="Applying the draft" /> : 'Apply draft'}
+                  </Button>
+                  <span className="text-gray-500">Or change the text below and select Edit and apply.</span>
+                </div>
+              </>
+            ) : (
+              <p className="text-gray-700">
+                {review.decision ? DECISION_LABELS[review.decision] ?? 'Decided' : 'Decided'}
+                {review.decidedBy ? ` by ${review.decidedBy}` : ''}
+                {review.decidedAt ? ` on ${new Date(review.decidedAt).toLocaleDateString()}` : ''}
+              </p>
+            )}
+          </div>
+        )}
+
         <div>
           <label className="block text-xs font-medium text-gray-600 mb-0.5" htmlFor={`alt-${figure.ref}`}>
             Short alt text
@@ -271,7 +474,7 @@ function FigureEditRow({
             value={alt}
             onChange={(e) => { setAlt(e.target.value); setShortAltError(null); }}
             rows={2}
-            disabled={disabled || saving}
+            disabled={disabled || busy}
             aria-describedby={figure.altIsLongDescription ? noteId : undefined}
             className="w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm disabled:bg-gray-50 disabled:text-gray-500"
           />
@@ -305,7 +508,7 @@ function FigureEditRow({
               value={longDescription}
               onChange={(e) => setLongDescription(e.target.value)}
               rows={3}
-              disabled={disabled || saving}
+              disabled={disabled || busy}
               aria-describedby={figure.hasLongDescription ? `long-description-source-${figure.ref}` : undefined}
               placeholder="A longer, more detailed description -- written to the PDF as the figure's alt text, with the short alt above kept for the EPUB."
               className="w-full rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm disabled:bg-gray-50 disabled:text-gray-500"
@@ -340,7 +543,7 @@ function FigureEditRow({
               variant="primary"
               size="sm"
               onClick={handleSaveShortAlt}
-              disabled={disabled || saving || !shortChanged || !!validationError}
+              disabled={disabled || busy || !shortChanged || !!validationError}
               aria-describedby={noteId}
               className={cn(!shortChanged && 'opacity-50')}
             >
@@ -351,14 +554,63 @@ function FigureEditRow({
               variant="primary"
               size="sm"
               onClick={handleSave}
-              disabled={disabled || saving || (!isDirty && !isUnsavedAiDraft) || !!validationError}
+              disabled={disabled || busy || (!isDirty && !isUnsavedAiDraft) || !!validationError}
               className={cn(!isDirty && !isUnsavedAiDraft && 'opacity-50')}
             >
-              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : isUnsavedAiDraft ? 'Accept draft' : 'Save'}
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : reviewPending ? 'Edit and apply' : isUnsavedAiDraft ? 'Accept draft' : 'Save'}
             </Button>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** An open review whose figure is gone from the PDF: no thumbnail, Dismiss only. */
+function OrphanedReviewRow({
+  review,
+  disabled,
+  onDismiss,
+}: {
+  review: OrphanedFigureReview;
+  disabled: boolean;
+  onDismiss: () => Promise<void>;
+}) {
+  const [dismissing, setDismissing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+  const where = review.pageNumber !== null ? `Page ${review.pageNumber}` : 'Page unknown';
+
+  const handleDismiss = async () => {
+    if (disabled) return;
+    setDismissing(true);
+    setError(null);
+    try {
+      await onDismiss();
+      setAnnouncement(`Dismissed the review for the figure on ${where.toLowerCase()}. ${REVIEW_DECISION_SAVED_MESSAGE}.`);
+    } catch (err) {
+      const message = reviewErrorMessage(err);
+      setError(message);
+      setAnnouncement(message);
+    } finally {
+      setDismissing(false);
+    }
+  };
+
+  return (
+    <div className="border border-gray-200 rounded-md p-3 flex items-center justify-between gap-3 text-xs">
+      <div className="space-y-1 min-w-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="font-semibold text-gray-700">{where}</span>
+          <Badge variant="warning" size="sm">{reviewCauseLabel(review.cause)}</Badge>
+          {review.openedAt && <span className="text-gray-500">Opened {formatRelativeTime(review.openedAt)}</span>}
+        </div>
+        {error && <p role="alert" className="text-red-600">{error}</p>}
+        <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
+      </div>
+      <Button variant="outline" size="sm" onClick={handleDismiss} disabled={disabled || dismissing}>
+        {dismissing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Dismiss'}
+      </Button>
     </div>
   );
 }
