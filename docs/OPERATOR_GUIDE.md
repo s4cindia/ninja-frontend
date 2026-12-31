@@ -21,6 +21,8 @@ Two companion guides cover things this guide only touches briefly: the **Full QC
 - [Part 11 — Reference: Known-Fixed PAC Issue Categories](#part-11--reference-known-fixed-pac-issue-categories)
 - [Part 12 — Known Gaps / Open Items](#part-12--known-gaps--open-items)
 - [Part 13 — Feedback & Defect Reporting](#part-13--feedback--defect-reporting)
+- [Part 14 — Generating an EPUB from the Certified PDF](#part-14--generating-an-epub-from-the-certified-pdf)
+- [Part 15 — Logging Acceptance Results](#part-15--logging-acceptance-results)
 
 ---
 
@@ -233,6 +235,8 @@ From the sidebar, go to **PDF Accessibility** and upload the document. This kick
 
 If the document arrives with no real structure tags at all, you'll see the **"Auto-tagged: Seam-C (YOLO)"** badge next to the file name — Ninja built the structure tree from scratch. If it already had real tags (e.g. a clean InDesign export), you'll see **"Already tagged"** instead.
 
+> **If this is taking a while:** an untagged document is auto-tagged using a GPU-based zone detector that may need to start up from idle first. That start-up is normally well under 10 minutes, but a very large document's full detection pass (start-up plus the actual detection) can run close to 20 minutes — a background heartbeat keeps the job from being mistaken for stalled while this is happening. If the zone detector can't start, the platform tries its secondary tagger where one is configured for your tenant; otherwise it audits the document's original untagged content rather than failing the job.
+
 > **Full Auto Mode on for this job?** Auto Remediation (Step 3 below) already started on its own the moment the initial audit finished — there's nothing to click. Check the **Settings** button on the toolbar (Part 5.2) to see whether it's on for this job, and to change it.
 
 ### Step 2 — Decide: does the client supply their own alt text for this job?
@@ -427,9 +431,27 @@ A real rendered view of the actual page, not a placeholder.
 - **Manual Review Required** (amber) — no auto-fix offered at all. For an alt-text issue specifically, if the image needed a subject-matter expert, was blocked by a safety filter, or hit a generic failure, the box also shows AI-drafted **Short alt text** and **Long description** fields (via the standalone Alt-Text Generator) with their own **Copy** buttons — a starting point to review and paste into Acrobat Pro yourself, never auto-applied. If the fallback generator itself can't describe the image either, you just get the plain guidance text with no drafted fields, same as before this existed.
 - **AI Auto-Resolved** (green) — already handled, informational.
 - **AI Guidance** (blue) — confidence % + guidance text, nothing to click.
-- **AI Suggestion** (purple) — apply-to-pdf, with **Approve / Apply / Dismiss** (pending), an "Applied" badge, a "Dismissed" label, or a "Failed" badge + **Retry** button.
+- **AI Suggestion** (purple) — apply-to-pdf, with **Approve / Apply / Dismiss** (pending), an "Applied" badge, a "Dismissed" label, or a "Failed" badge + **Retry** button. **Dismiss** only shows up while a suggestion is still pending or approved — once it's actually failed, the only option is **Retry**, so Dismiss can't be used to wave off a real apply failure. It can, however, decline a still-open issue that was never attempted: the underlying problem stays unfixed, just no longer offered as something to apply — use it deliberately, not as a way to clear the list.
 - For **alt-text**/**alt-text-improvement** suggestions specifically: the value renders in an **editable textarea** — this is how you substitute client-supplied text (Part 4, Step 2/6).
 - A failed suggestion with a recorded reason shows a **"Why did this fail?"** expandable link.
+
+**Reviewing held items.** Some alt-text/figure issues are deliberately held for a human decision rather than auto-applied or left as plain guidance — the issue code `ALT-TEXT-REVIEW-PENDING` (minor severity) marks these. A figure is held when something about it needs a judgment call the AI won't make alone (e.g. only part of a figure's region was described, a long description is missing, or the image is credit-only) — this is different from a Dismissed suggestion, which declines the gap outright rather than deferring it.
+
+A held item's card offers:
+- **Keep short alt** — keep the existing short alt text as-is; a deliberate "the current description is good enough" decision, not an acceptance of a gap.
+- **Approve & apply long description** — approve the AI-drafted long description and write it in.
+- **Dismiss** — decline it; the gap is accepted, not resolved.
+- **Mark reviewed** — opens a dialog asking for a **Decision** (**Resolved** — fixed manually outside Ninja, e.g. in Acrobat Pro — or **Acknowledged** — reviewed and accepted as-is, no further action planned) plus a required reason. **Undo review** reverses this and reopens the item.
+
+If a figure's alt text is shared across more than one placement on the page (a multi-panel group), the issue message says so explicitly, and deciding — or marking reviewed, or undoing that mark — on any one panel applies the same outcome to every other open panel in that group, not just the one you acted on.
+
+`ALT-TEXT-REVIEW-PENDING` clears for a figure as soon as a decision is recorded (at the next audit), and disappears from the job's report entirely once every held figure — including every panel of every group — has one.
+
+A held item's pending review can be decided from either of two places, and either one clears it (at the next audit, same as above):
+- **From the issue card itself**, where it appears in the issue list, using the buttons already described: **Keep short alt**, **Approve & apply long description**, **Dismiss**, or **Mark reviewed**/**Undo review**.
+- **From the Figures toolbar button** (next to Review structure tags/QC Notes), on that figure's own row, while its review is open — its **Alt-text review** panel shows what's currently in the PDF next to the held draft, with **Keep current alt** (keep the PDF's current alt text as the decision), **Apply draft** (write the held draft — short alt and long description together — exactly as stored), and **Edit draft** (copy that draft into the short-alt/long-description boxes below so you can change it first). Either typing your own text or starting from **Edit draft**, click **Edit and apply** to save your edit and decide the review in the same action. Outside an open review, those same per-figure boxes are a plain editor for wording touch-ups — filtered by **Needs attention** / **Waiting for review** / **All** — and don't decide anything by themselves.
+
+Figures that were re-tagged, merged, or removed after their review opened show up separately in that same Figures modal, under the **Waiting for review** filter's own "Reviews for figures no longer in the PDF" list, each with its own **Dismiss** button. **Don't use Dismiss on orphaned reviews; report them to the Ninja engineering lead.** (Known issue with shared Figures.)
 
 **Bulk Apply Fixes (N)** → **Apply All Approved** dialog: shows scope ("Apply N suggestions... X approved, Y awaiting review"), a **"Also include N suggestions awaiting review"** checkbox (skips the pending-review step too), Confirm/Cancel, and a results screen reporting success/failure counts (auto-closes, longer delay if there were failures so you have time to read them). This also triggers an automatic post-fix verification re-audit.
 
@@ -553,6 +575,9 @@ Most tenant-wide settings are admin-controlled, but every operator should know t
 
 **PDF AI Remediation defaults** (Alt text / Color contrast / Link text / Bookmarks, each `apply-to-pdf` / `guidance-only` / `disabled`, alt-text has no `disabled`): this is the fallback used whenever a request doesn't send its own override — the initial automatic pass on upload (Part 4, Step 1) always uses these, and so does **every** Auto Remediation run's link-text and bookmarks categories (Part 4, Step 3 — the only two categories with no per-run popover control). Changing this doesn't affect a run already in progress.
 
+**Auto-apply AI alt text** *(admin-controlled tenant default, Workflow Settings)*: **Off** — apply all drafts not held for another reason (the default) / **High only** — 90% confidence or more / **High and medium** — 70% confidence or more / **Never** — hold every AI draft for review. An AI-drafted short alt below the level you choose is held for review instead of being written into the PDF, with **Low confidence** shown as its hold reason, same as any other held item. This only affects an AI draft that's actually set to apply (Alt text = Generate AI alt text); rule-based alt text (read directly off the figure, not guessed) is never affected, and a figure already held for another reason — an ambiguous label match, a cut or missing long description, a protected-trait rewrite, and the like — stays held regardless of this setting; raising the threshold to Off doesn't un-hold those. Set this before uploading a title, not while that title's job is running — each analysis round reads the tenant's current setting, so changing it mid-run risks the same job's later rounds applying under a different rule than its earlier ones did.
+**During UAT, use Off or Never.** `High only` and `High and medium` are being recalibrated — don't use them until the Ninja engineering lead says they're ready.
+
 **Full Auto Mode** / **Auto-escalate on stall** / **Full QC** *(admin-controlled tenant defaults)*: see the glossary entries in Part 2 for what each does, and this page's own **Settings** menu (Part 5.2) for the per-job override on the first two. Full QC's complete reference is the dedicated **Full QC Guide**.
 
 **Require ACR for Compliance** *(admin-only toggle)*: controls whether the Compliance phase (Part 2, Part 4 Step 16) needs both the PAC report *and* a generated ACR to show Done, or just the PAC report alone. Defaults to **on** (ACR required). If your tenant has turned this off, the Compliance phase may show Done without you ever generating an ACR — know which setting your tenant uses so you're not confused by the stepper.
@@ -591,6 +616,7 @@ Auto Remediation's round-by-round history computes "Regressions" as *any issue i
 - **Heading visually styled but tagged with an unrelated style name** (`HEADING-STYLE-MISMATCH`) — detect-only; flags a paragraph that looks like a heading (larger font, short text) but is tagged with a generic/unrelated style also shared by ordinary body text, so no automated retarget is safe. Needs a human judgment call — same bucket as any other guidance-only item.
 - **Running headers/footers tagged as real content** (`HEADER-FOOTER-TAGGED-AS-CONTENT`) — detect-only; flags page-repeating header/footer text (a running title, or a plain page number) that's tagged as real content instead of a decorative Artifact. Known limitation: a per-chapter-changing running header (same position, different text each chapter) won't be caught by this check.
 - **Footnote bidirectional reference linking:** the footnote structure fix (Part 11, #10) retargets the type and splits the label, but doesn't yet build the required link between a footnote and its in-body citing marker — there's no in-body footnote-marker detector yet. If that specific check matters for your compliance target, a flagged footnote still needs a human to confirm the citation link itself.
+- **Contrast false positives from shared text runs — fixed; genuinely invisible placeholder words still flag, by design.** A line holding a dark word, an invisible placeholder, and more dark text (the shape of a fill-in-the-blank) used to get judged as one unit for contrast purposes, so the real dark text could misread as no-ink and get flagged under **Contrast** even though it was never actually low-contrast — that's fixed; contrast is now measured per item, with pixel sampling used only where a reading is genuinely ambiguous. What's left after that fix is real: some source documents paint a placeholder word in the same color as the page background, verified invisible against the page's own rendering — not something Ninja's processing did. Those stay flagged under **Contrast**; treat them as an issue in the source document itself rather than a Ninja defect. There's no automated fix for this yet — it would need the tagged span split around the placeholder so it gets its own non-content Artifact marking without disturbing the surrounding tagged text — so for now it needs manual correction in the source if it matters for your compliance target.
 
 ---
 
@@ -627,3 +653,54 @@ Everything filed is visible to the whole team at **Admin → Feedback** (or the 
 ### When to use this vs. something else
 
 This is the right channel for anything about how the platform itself behaves — a bug, a UI problem, an inaccurate audit finding, or a suggestion. It is **not** a replacement for a job's own Team Review verdict (Part 2's QC gate) — that's specifically about one document's own accessibility quality, not the platform.
+
+---
+
+## Part 14 — Generating an EPUB from the Certified PDF
+
+Once a PDF has been through remediation, Ninja can generate an EPUB from that same certified content (the "equivalent EPUB export" mentioned alongside **Download AI-Fixed PDF** in Part 2 — the same QC Shipment Gate block applies to both: a job's most recent Team Review verdict of **Needs Correction** blocks this export too).
+
+**Turning it on.** Check **Also produce accessible EPUB (built from the certified PDF)** on the PDF upload form before the job starts, or turn it on later from the job's own **Settings** menu — the same menu also holds the ISBN fields below and lets you turn it off again. Checking the box only ever opts a file in; leaving it unchecked uses your tenant's own default instead.
+
+**A real ISBN is required, and there are two of them.** The **EPUB ISBN** is the EPUB edition's own ISBN-13 from the publisher — enter it on the upload form (optional there; it can be added later) or at any point afterward in the job's Settings menu. It's checksum-validated (978/979 prefix, correct check digit); a typo at upload time blocks the upload itself rather than being accepted and failing later, and nothing generates a substitute ISBN on your behalf — without a valid one, the EPUB can't be released. Separately, the Settings menu also has a **Print ISBN** field: the print edition's ISBN, which is what the EPUB's page numbers are labelled against. Leave it unset and the EPUB falls back to a linked Product's ISBN, if any; with neither set, page numbers are labelled against the PDF's own internal document ID instead. The two fields must be different — the Print ISBN field rejects a value equal to the job's own EPUB ISBN.
+
+**Checking progress and results.** The **Accessible EPUB** button on the PDF's own audit results page opens a modal with the current build's status, stage, any build issues in plain language, and a few headline stats (page count, sections, figures, tables, EPUB size, build time). **Both EPUBCheck and Ace (the EPUB accessibility checker) run against the generated file** — once when it's first built, and again when it's released, so a problem introduced between those two points is still caught — but their actual findings aren't shown inside this modal. Each build version instead has an "EPUB checks for version N" link that opens the build's own linked EPUB job, where EPUBCheck and Ace results appear exactly as they do for any native EPUB upload, filterable by source. The modal also lists every earlier build version with the same link, plus a download for its file.
+
+**Ace can time out on very large EPUBs; release is then blocked** rather than treated as a silent pass. If you hit this, the practical options are reducing what the EPUB has to carry (e.g. especially image-heavy sections) or trying again — not re-submitting the exact same file unchanged and expecting a different result.
+
+**Release.** A Team Leader releases the EPUB from the same modal after confirming four checks: the Ace report was reviewed, the EPUB was opened in a reading system and spot-checked, the accessibility summary and metadata were checked, and the ISBN is confirmed to be the EPUB edition's own, not the print or PDF one. A release can be withdrawn afterward with a reason — useful if something is found later, or if the ISBN changes after release (which invalidates it).
+
+---
+
+## Part 15 — Logging Acceptance Results
+
+This is a manual convention your organization follows for recording acceptance/QC runs. It lives outside Ninja itself, in your organization's own document library — not inside either of Ninja's own repositories, and not generated by any built-in Ninja feature.
+
+**Folder structure.** Per title, per run: `<Title ID>/R<nn>/`, containing exactly seven subfolders:
+
+| Subfolder | Holds |
+|---|---|
+| **01-Run notes** | Notes for the run itself |
+| **02-Output** | The remediated and certified PDFs |
+| **03-PAC** | The PAC report |
+| **04-Acrobat** | The Acrobat report |
+| **05-EPUB** | The EPUB, its EPUBCheck result, and its Ace result |
+| **06-Manual** | Reading-order and screen-reader notes |
+| **07-Findings** | Screenshots, named `<Finding ID>_p<printed page>.png` |
+
+File naming throughout: `<TitleID>-<Org>-R<nn>_<what>.<ext>`.
+
+**Run index.** One row per run, recording: run ID, dates, the input file's SHA-256, the Ninja build used, tenant settings, job ID, starting and final score, how many Auto Mode rounds ran, hand fixes made, output file hashes, the PAC/Acrobat/EPUB results, and the run's verdict.
+
+**Findings log.** One row per finding, recording: finding ID (`<Run ID>-F<nn>`), page, observation, expected (with the rule it's checked against), evidence, severity, class, and status.
+
+**Severity levels:**
+- **Blocking** — content is lost or hidden, a checker itself errors, an alt text is wrong, or a job can't finish.
+- **Major** — wrong structure a screen-reader user would actually notice.
+- **Minor** — cosmetic or advisory.
+
+**Rules:**
+- Only registered inputs are used, checked against their recorded SHA-256.
+- Never save a PDF from inside Acrobat — doing so can silently alter it.
+- A second upload of the same title is a new run, not a continuation of the old one.
+- Evidence stays in the organization's own document library — never email or chat.
