@@ -70,6 +70,16 @@ export interface AutoModeStatusResponse {
    * useAutoModeStatus's own doc comment for why the frontend needs this.
    */
   pendingFullAutoMode?: boolean;
+  /**
+   * Set only while autoStopReason is 'interrupted' (ninja-backend#962/#963):
+   * when a server restart stopped the run, and at which step (e.g.
+   * 'before_round', 'ai_analysis', 'apply_fixes', 'after_save', 'reaudit').
+   * The backend resumes the run on its own about 2 minutes after
+   * autoInterruptedAt, after which autoStatus is 'running' again. Optional so
+   * an older backend still type-checks.
+   */
+  autoInterruptedAt?: string | null;
+  autoInterruptedStage?: string | null;
 }
 
 /**
@@ -106,6 +116,37 @@ export interface JobSettingsResponse {
    * structure tags" mode on PdfAuditResultsPage.
    */
   fullQC: JobSettingOverride;
+  /**
+   * "Also produce accessible EPUB" (EPUB-from-certified-PDF, ninja-backend
+   * #904). Editable any time after upload via PATCH /settings/epub, which a
+   * Team Leader can also use. Optional so an older backend still type-checks.
+   */
+  produceAccessibleEpub?: JobSettingOverride;
+  /** Publisher-supplied EPUB ISBN-13, stored as 13 bare digits; null when not set. */
+  epubIsbn?: string | null;
+}
+
+/**
+ * PATCH body for /pdf/:jobId/settings/epub. Omitted fields are untouched;
+ * produceAccessibleEpub null = back to the tenant default; epubIsbn null or
+ * "" clears it. The backend validates the ISBN (400 INVALID_EPUB_ISBN).
+ */
+export interface UpdateJobEpubSettingsBody {
+  produceAccessibleEpub?: boolean | null;
+  epubIsbn?: string | null;
+  /**
+   * The print edition's ISBN-13 (Phase 2): what the EPUB's page numbers come
+   * from. null or "" clears it (back to the linked Product's ISBN, if any).
+   * 400 INVALID_PRINT_ISBN / PRINT_ISBN_IS_EPUB_ISBN.
+   */
+  printIsbn?: string | null;
+}
+
+/** PATCH /pdf/:jobId/settings/epub response: the EPUB fields. */
+export interface JobEpubSettingsResponse {
+  produceAccessibleEpub: JobSettingOverride;
+  epubIsbn: string | null;
+  printIsbn?: { override: string | null; effective: { isbn: string | null; source: 'job' | 'product' | null } };
 }
 
 /**

@@ -6,12 +6,15 @@ import { Spinner } from '@/components/ui/Spinner';
 import { Alert } from '@/components/ui/Alert';
 import { api } from '@/services/api';
 import { FileText, Check, Square, CheckSquare, AlertCircle } from 'lucide-react';
+import { epubScoreCompleteness, type ScoreCompleteness } from '@/utils/epubScoreCompleteness';
+import { ScoreIncompleteNote } from '@/components/epub/ScoreIncompleteNote';
 
 interface Job {
   id: string;
   fileName: string;
   type: 'epub' | 'pdf';
   auditScore: number;
+  scoreCompleteness: ScoreCompleteness;
   issueCount: number;
   createdAt: string;
   status: string;
@@ -88,6 +91,7 @@ const mapJobData = (data: Record<string, unknown>): Job => {
     fileName,
     type: (data.type || data.contentType || data.content_type || 'epub') as 'epub' | 'pdf',
     auditScore,
+    scoreCompleteness: epubScoreCompleteness(output),
     issueCount,
     createdAt: String(data.createdAt || data.created_at || new Date().toISOString()),
     status: String(data.status || 'pending'),
@@ -307,6 +311,7 @@ export const BatchJobSelector: React.FC<BatchJobSelectorProps> = ({
                         <span className={`text-sm font-semibold ${getScoreColor(job.auditScore)}`}>
                           {job.auditScore}%
                         </span>
+                        <ScoreIncompleteNote completeness={job.scoreCompleteness} className="mt-1 block text-xs" />
                       </td>
                       <td className="py-3 px-4">
                         <span className="text-sm text-gray-600">{job.issueCount}</span>

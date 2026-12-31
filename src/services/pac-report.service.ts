@@ -6,6 +6,7 @@
  */
 
 import { api } from './api';
+import type { PacCategoryCount } from '../types/pacCategories';
 
 // ─── Types (mirrors backend PacReport interfaces) ─────────────────────────────
 
@@ -110,32 +111,124 @@ export interface JobExternalPacReport {
   untested: number | null;
   humanRequired: number | null;
   notApplicable: number | null;
+  /**
+   * PAC 2026's 11-category Passed/Warned/Failed breakdown, read by the
+   * backend from the uploaded PDF/UA report. Null when the counts could not
+   * be read (see countsStatus) and on reports uploaded before they were read.
+   */
+  categories?: PacCategoryCount[] | null;
+  /** WARNED total, when the counts were read from the file. */
+  warned?: number | null;
+  /**
+   * 'parsed': counts read from the file. 'unreadable': they could not be
+   * (counts are null; show "Couldn't read counts", never zeros). Null or
+   * absent: uploaded before reports were read, when blank hand-entered
+   * cells were saved as 0, so its counts are not trusted either.
+   */
+  countsStatus?: PacCountsStatus | null;
+  /** Why the counts could not be read (see PAC_UNREADABLE_TEXT). */
+  countsError?: string | null;
+  /** The report's "Standard" field, e.g. "PDF/UA-1". */
+  reportStandard?: string | null;
+  /**
+   * Hash of the remediated PDF this report was uploaded against; null when
+   * no remediated file existed yet (certification refuses such a report).
+   */
+  remediatedSha256?: string | null;
   uploadedById: string;
   createdAt: string;
   /** Presigned GET, generated fresh on every fetch of this report — link to it directly, no extra request needed. */
   downloadUrl: string;
 }
 
+export type PacCountsStatus = 'parsed' | 'unreadable';
+
+/** Operator-facing text for each reason the backend could not read a report's counts. */
+export const PAC_UNREADABLE_TEXT: Record<string, string> = {
+  'not-a-pdf': 'The file is not a PDF. Upload the PDF report PAC exports.',
+  'too-large': 'The file is far larger than a PAC report, so it was not read.',
+  'pdf-error': 'The file could not be opened as a PDF.',
+  'unknown-standard': 'The report does not say which standard it checked (PDF/UA or WCAG).',
+  'no-counts-table': 'No PASSED / WARNED / FAILED table was found.',
+  'row-values': 'A row of the counts table does not have one value per column.',
+  'unknown-row': 'The counts table has a row this report type does not have.',
+  'repeated-row': 'The counts table lists a row twice.',
+  'missing-rows': 'The counts table is missing rows this report type always has.',
+};
+
+/** How a report's counts can be shown: read from the file, or why not. */
+export function pacCountsState(report: { countsStatus?: PacCountsStatus | null; countsError?: string | null }):
+  | { readable: true }
+  | { readable: false; message: string } {
+  if (report.countsStatus === 'parsed') return { readable: true };
+  if (report.countsStatus === 'unreadable') {
+    const why = (report.countsError && PAC_UNREADABLE_TEXT[report.countsError]) || 'The report is not in the layout PAC 2026 exports.';
+    return { readable: false, message: `Couldn't read counts from this report. ${why}` };
+  }
+  return { readable: false, message: "Couldn't read counts: this report was uploaded before counts were read from the file. A certification already issued on it stays valid; to certify again, upload the report again." };
+}
+
+/** PAC's WCAG report: optional, shown next to the PDF/UA report, never certification evidence. */
+export interface PacWcagGuidelineCount {
+  id: string;
+  passed: number;
+  warned: number;
+  failed: number;
+}
+
+export interface JobExternalPacWcagReport {
+  id: string;
+  jobId: string;
+  originalFileName: string;
+  mimeType: string;
+  size: number;
+  guidelines: PacWcagGuidelineCount[] | null;
+  pass: number | null;
+  warned: number | null;
+  fail: number | null;
+  countsStatus: PacCountsStatus;
+  countsError: string | null;
+  reportStandard: string | null;
+  createdAt: string;
+  downloadUrl: string;
+}
+
+/** Counts are read from the file by the backend; nothing needs to be sent. Kept for older callers. */
 export interface JobExternalPacReportSummary {
   pass?: number;
   fail?: number;
   untested?: number;
   humanRequired?: number;
   notApplicable?: number;
+  /** New PAC-shaped category breakdown (R02-F04); pass/fail above are still
+   * sent too, computed from these categories, for a backend that doesn't
+   * store categories yet. */
+  categories?: PacCategoryCount[];
 }
 
 export async function getJobExternalPacReportUploadUrl(
   jobId: string,
   filename: string,
   contentType: string,
-): Promise<{ uploadUrl: string; expiresIn: number }> {
+): Promise<{ uploadUrl: string; expiresIn: number; uploadId?: string }> {
   const response = await api.post(`/pdf/${encodeURIComponent(jobId)}/pac-report/external/upload-url`, { filename, contentType });
   return response.data.data;
 }
 
 export async function confirmJobExternalPacReportUpload(
   jobId: string,
-  data: { originalFileName: string; mimeType: string; summary: JobExternalPacReportSummary },
+  data: {
+    /**
+     * From the upload-url response: tells the backend which staged upload to
+     * confirm (it copies that exact upload to an immutable key). Optional only
+     * so this client keeps working against a backend that doesn't issue one yet.
+     */
+    uploadId?: string;
+    originalFileName: string;
+    mimeType: string;
+    /** Ignored by the backend: counts are read from the uploaded file. */
+    summary?: JobExternalPacReportSummary;
+  },
 ): Promise<JobExternalPacReport> {
   const response = await api.post(`/pdf/${encodeURIComponent(jobId)}/pac-report/external/confirm`, data);
   return response.data.data;
@@ -159,8 +252,9 @@ export async function deleteJobExternalPacReport(jobId: string): Promise<void> {
  * uploadExternalPacReportFile). Caller still has to call
  * confirmJobExternalPacReportUpload afterward with the summary counts.
  */
-export async function uploadJobExternalPacReportFile(jobId: string, file: File): Promise<void> {
-  const { uploadUrl } = await getJobExternalPacReportUploadUrl(jobId, file.name, file.type || 'application/pdf');
+/** PUTs the file to its presigned staging URL; returns the uploadId to pass to confirm. */
+export async function uploadJobExternalPacReportFile(jobId: string, file: File): Promise<{ uploadId?: string }> {
+  const { uploadUrl, uploadId } = await getJobExternalPacReportUploadUrl(jobId, file.name, file.type || 'application/pdf');
   const s3Res = await fetch(uploadUrl, {
     method: 'PUT',
     headers: { 'Content-Type': file.type || 'application/pdf' },
@@ -169,6 +263,40 @@ export async function uploadJobExternalPacReportFile(jobId: string, file: File):
   if (!s3Res.ok) {
     throw new Error(`S3 upload failed: ${s3Res.status}`);
   }
+  return { uploadId };
+}
+
+// ─── PAC WCAG report (optional second upload) ─────────────────────────────────
+
+export async function uploadJobPacWcagReportFile(jobId: string, file: File): Promise<{ uploadId: string }> {
+  const response = await api.post(`/pdf/${encodeURIComponent(jobId)}/pac-report/external-wcag/upload-url`, {
+    filename: file.name,
+    contentType: file.type || 'application/pdf',
+  });
+  const { uploadUrl, uploadId } = response.data.data as { uploadUrl: string; uploadId: string };
+  const s3Res = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': file.type || 'application/pdf' }, body: file });
+  if (!s3Res.ok) {
+    throw new Error(`S3 upload failed: ${s3Res.status}`);
+  }
+  return { uploadId };
+}
+
+export async function confirmJobPacWcagReportUpload(
+  jobId: string,
+  data: { uploadId: string; originalFileName: string; mimeType: string },
+): Promise<JobExternalPacWcagReport> {
+  const response = await api.post(`/pdf/${encodeURIComponent(jobId)}/pac-report/external-wcag/confirm`, data);
+  return response.data.data;
+}
+
+/** Null when none has been uploaded. */
+export async function getJobPacWcagReport(jobId: string): Promise<JobExternalPacWcagReport | null> {
+  const response = await api.get(`/pdf/${encodeURIComponent(jobId)}/pac-report/external-wcag`);
+  return response.data.data;
+}
+
+export async function deleteJobPacWcagReport(jobId: string): Promise<void> {
+  await api.delete(`/pdf/${encodeURIComponent(jobId)}/pac-report/external-wcag`);
 }
 
 // ─── API calls ────────────────────────────────────────────────────────────────

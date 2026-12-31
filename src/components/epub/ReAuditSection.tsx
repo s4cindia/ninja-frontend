@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import {
   Upload,
   RefreshCw,
@@ -9,7 +9,42 @@ import { useDropzone } from "react-dropzone";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Spinner } from "@/components/ui/Spinner";
+import { isAxiosError } from "axios";
 import { api } from "@/services/api";
+import { uploadService } from "@/services/upload.service";
+import { epubScoreCompleteness } from "@/utils/epubScoreCompleteness";
+import { ScoreIncompleteNote } from "./ScoreIncompleteNote";
+
+/** How often a running re-audit is polled, and for how long at most. */
+export const REAUDIT_POLL_MS = 5000;
+export const REAUDIT_POLL_LIMIT_MS = 30 * 60 * 1000;
+
+const EPUB_CONTENT_TYPE = "application/epub+zip";
+
+/**
+ * Starts the re-audit. The EPUB goes straight to S3 through a presigned URL (presign, PUT,
+ * confirm) and the API gets its `fileId`, as for the app's other uploads: a multipart EPUB
+ * upload can be rejected before it reaches the API. If presigning isn't available (500/400,
+ * e.g. S3 not configured in local development), it falls back to the multipart upload, the
+ * same fallback uploadService.uploadFile uses.
+ */
+async function startReaudit(jobId: string, file: File) {
+  const reauditPath = `/epub/job/${jobId}/reaudit`;
+  let presigned: Awaited<ReturnType<typeof uploadService.getPresignedUrl>>;
+  try {
+    presigned = await uploadService.getPresignedUrl(file.name, file.size, EPUB_CONTENT_TYPE);
+  } catch (err) {
+    if (isAxiosError(err) && (err.response?.status === 500 || err.response?.status === 400)) {
+      const formData = new FormData();
+      formData.append("file", file);
+      return api.post(reauditPath, formData, { headers: { "Content-Type": "multipart/form-data" } });
+    }
+    throw err;
+  }
+  await uploadService.uploadToS3(presigned.uploadUrl, file, undefined, EPUB_CONTENT_TYPE);
+  await uploadService.confirmUpload(presigned.fileId);
+  return api.post(reauditPath, { fileId: presigned.fileId });
+}
 
 export interface ReauditResult {
   originalIssues: number;
@@ -21,8 +56,42 @@ export interface ReauditResult {
     severity: string;
   }>;
   score?: number;
+  /** False when Ace didn't run: the score must not be shown as a plain score. */
+  scoreComplete?: boolean;
+  scoreIncompleteReason?: string;
 
   resolvedIssueCodes?: string[];
+}
+
+/** Maps a finished re-audit response (POST, or the GET poll) to the result. */
+function toReauditResult(backendData: Record<string, unknown>): ReauditResult {
+  return {
+    originalIssues: (backendData.originalIssues as number) ?? 0,
+    resolved: (backendData.fixedIssues as number) || 0,
+    stillPending: (backendData.remainingIssues as number) || 0,
+    // TODO: Verify if remainingIssuesList represents new issues or unresolved issues
+    newIssuesFound: (backendData.remainingIssuesList as ReauditResult["newIssuesFound"]) || [],
+    score: backendData.score as number | undefined,
+    scoreComplete: backendData.scoreComplete as boolean | undefined,
+    scoreIncompleteReason: backendData.scoreIncompleteReason as string | undefined,
+    resolvedIssueCodes: backendData.resolvedIssueCodes as string[] | undefined,
+  };
+}
+
+/** The error text from an API failure; the backend sends `error` as a string or as `{ message }`. */
+function apiErrorMessage(err: unknown, fallback: string): string {
+  if (!err || typeof err !== "object") return fallback;
+  const e = err as {
+    response?: { data?: { error?: string | { message?: string }; message?: string } };
+    message?: string;
+  };
+  const apiError = e.response?.data?.error;
+  return (
+    (typeof apiError === "string" ? apiError : apiError?.message) ||
+    e.response?.data?.message ||
+    e.message ||
+    fallback
+  );
 }
 
 interface ReAuditSectionProps {
@@ -39,8 +108,35 @@ export const ReAuditSection: React.FC<ReAuditSectionProps> = ({
   isDemo = false,
 }) => {
   const [isUploading, setIsUploading] = useState(false);
+  // A re-audit the backend is still running on its worker (POST answered 202).
+  const [isRunning, setIsRunning] = useState(false);
   const [result, setResult] = useState<ReauditResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  /** Polls the queued re-audit until it finishes; never reports a result before then. */
+  const waitForReaudit = useCallback(
+    async (reauditJobId: string): Promise<Record<string, unknown> | null> => {
+      const started = Date.now();
+      while (mounted.current) {
+        await new Promise((resolve) => setTimeout(resolve, REAUDIT_POLL_MS));
+        if (!mounted.current) return null;
+        const poll = await api.get(`/epub/job/${jobId}/reaudit/${reauditJobId}`);
+        if (poll.status !== 202) return poll.data.data || poll.data;
+        if (Date.now() - started > REAUDIT_POLL_LIMIT_MS) {
+          throw new Error("The re-audit is still running. Check back later.");
+        }
+      }
+      return null;
+    },
+    [jobId],
+  );
 
   const onDrop = useCallback(
     async (acceptedFiles: File[]) => {
@@ -69,62 +165,41 @@ export const ReAuditSection: React.FC<ReAuditSectionProps> = ({
           setResult(demoResult);
           onReauditComplete(demoResult);
         } else {
-          const formData = new FormData();
-          formData.append("file", file);
+          const response = await startReaudit(jobId, file);
 
-          const response = await api.post(
-            `/epub/job/${jobId}/reaudit`,
-            formData,
-            {
-              headers: { "Content-Type": "multipart/form-data" },
-            },
-          );
+          let backendData = response.data.data || response.data;
 
-          const backendData = response.data.data || response.data;
+          // 202: the re-audit runs on the worker; poll until it finishes.
+          if (response.status === 202) {
+            setIsUploading(false);
+            setIsRunning(true);
+            const finished = await waitForReaudit(backendData.reauditJobId);
+            if (!finished) return; // unmounted while waiting
+            backendData = finished;
+          }
 
-          // Map backend field names to frontend interface
-          const mappedResult: ReauditResult = {
-            originalIssues: backendData.originalIssues ?? 0,
-            resolved: backendData.fixedIssues || 0,
-            stillPending: backendData.remainingIssues || 0,
-            // TODO: Verify if remainingIssuesList represents new issues or unresolved issues
-            newIssuesFound: backendData.remainingIssuesList || [],
-            score: backendData.score,
-            resolvedIssueCodes: backendData.resolvedIssueCodes,
-          };
-
+          const mappedResult = toReauditResult(backendData);
           setResult(mappedResult);
           onReauditComplete(mappedResult);
         }
       } catch (err) {
         console.error("Re-audit failed:", err);
-        let errorMessage = "Failed to analyze EPUB. Please try again.";
-
-        if (err && typeof err === "object") {
-          const error = err as {
-            response?: { data?: { error?: { message?: string }; message?: string } };
-            message?: string;
-          };
-          errorMessage =
-            error.response?.data?.error?.message ||
-            error.response?.data?.message ||
-            error.message ||
-            errorMessage;
-        }
-
-        setError(errorMessage);
+        if (mounted.current) setError(apiErrorMessage(err, "Failed to analyze EPUB. Please try again."));
       } finally {
-        setIsUploading(false);
+        if (mounted.current) {
+          setIsUploading(false);
+          setIsRunning(false);
+        }
       }
     },
-    [jobId, pendingCount, onReauditComplete, isDemo],
+    [jobId, pendingCount, onReauditComplete, isDemo, waitForReaudit],
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     accept: { "application/epub+zip": [".epub"] },
     maxFiles: 1,
-    disabled: isUploading,
+    disabled: isUploading || isRunning,
   });
 
   return (
@@ -156,15 +231,22 @@ export const ReAuditSection: React.FC<ReAuditSectionProps> = ({
           {...getRootProps()}
           className={`border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors
             ${isDragActive ? "border-blue-500 bg-blue-100" : "border-blue-300 hover:border-blue-400 bg-white"}
-            ${isUploading ? "pointer-events-none opacity-75" : ""}`}
+            ${isUploading || isRunning ? "pointer-events-none opacity-75" : ""}`}
           role="button"
           aria-label="Upload fixed EPUB file"
         >
           <input {...getInputProps()} aria-label="EPUB file upload" />
-          {isUploading ? (
-            <div className="flex flex-col items-center gap-2">
+          {isUploading || isRunning ? (
+            <div className="flex flex-col items-center gap-2" role="status">
               <Spinner size="md" />
-              <p className="text-blue-600 font-medium">Analyzing EPUB...</p>
+              <p className="text-blue-600 font-medium">
+                {isRunning ? "Re-audit running\u2026" : "Analyzing EPUB..."}
+              </p>
+              {isRunning && (
+                <p className="text-xs text-gray-500">
+                  Large books can take several minutes. You can keep this page open; the result appears here.
+                </p>
+              )}
             </div>
           ) : (
             <>
@@ -247,6 +329,7 @@ export const ReAuditSection: React.FC<ReAuditSectionProps> = ({
                     {result.score}%
                   </span>
                 </div>
+                <ScoreIncompleteNote completeness={epubScoreCompleteness(result)} className="mt-1" />
               </div>
             )}
           </div>

@@ -28,7 +28,7 @@ function status(overrides?: Partial<AutoModeStatusResponse>): AutoModeStatusResp
 
 function renderCard(
   overrides?: Partial<AutoModeStatusResponse>,
-  props?: { isStopping?: boolean; stopError?: unknown; stopSucceeded?: boolean; rounds?: AutoModeRound[]; applyProgress?: ApplyProgressState; currentPhase?: CurrentRoundPhase | null }
+  props?: { isStopping?: boolean; stopError?: unknown; stopSucceeded?: boolean; rounds?: AutoModeRound[]; applyProgress?: ApplyProgressState; currentPhase?: CurrentRoundPhase | null; batchItem?: boolean }
 ) {
   const onStop = vi.fn();
   const utils = render(
@@ -41,6 +41,7 @@ function renderCard(
       rounds={props?.rounds ?? []}
       applyProgress={props?.applyProgress}
       currentPhase={props?.currentPhase}
+      batchItem={props?.batchItem}
     />
   );
   return { onStop, ...utils };
@@ -274,5 +275,75 @@ describe('AutoModeStatusCard', () => {
     );
 
     expect(screen.queryByText(/Re-auditing/)).not.toBeInTheDocument();
+  });
+  describe('run interrupted by a server restart (ninja-backend#962/#963)', () => {
+    const interrupted = {
+      autoStatus: 'stopped' as const,
+      autoStopReason: 'interrupted' as const,
+      autoRoundsCompleted: 2,
+      autoInterruptedStage: 'apply_fixes',
+      autoInterruptedAt: '2026-12-03T08:00:00.000Z',
+    };
+
+    it('says the run will resume automatically, with the interrupted step, and keeps the progress so far', () => {
+      renderCard(interrupted);
+      expect(screen.getByText(/interrupted by a server restart — resuming automatically/i)).toBeInTheDocument();
+      expect(screen.getByText(/interrupted while applying fixes at/i)).toBeInTheDocument();
+      expect(screen.getByText(/2 of 10 rounds, \$0\.42 of \$2\.00 spent/)).toBeInTheDocument();
+      expect(screen.queryByText(/round 3 in progress/i)).not.toBeInTheDocument();
+    });
+
+    it('omits the step when the backend sends no stage', () => {
+      renderCard({ ...interrupted, autoInterruptedStage: null });
+      expect(screen.queryByText(/Interrupted (between|during|before|while|after) /)).not.toBeInTheDocument();
+      expect(screen.getByText(/Interrupted at /)).toBeInTheDocument();
+      expect(screen.getByText(/resuming automatically/i)).toBeInTheDocument();
+    });
+
+    it('on a batch item, says the batch will retry it, with no resume and no cancel button', () => {
+      renderCard(interrupted, { batchItem: true });
+      expect(screen.getByText('Interrupted — the batch will retry it.')).toBeInTheDocument();
+      expect(screen.getByText(/2 of 10 rounds, \$0\.42 of \$2\.00 spent/)).toBeInTheDocument();
+      expect(screen.queryByText(/resuming automatically/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /cancel automatic resume/i })).not.toBeInTheDocument();
+    });
+
+    it('uses the batch wording once the backend has cancelled the resume for the batch (no autoInterruptedAt), even outside the batch view', () => {
+      renderCard({ ...interrupted, autoInterruptedStage: null, autoInterruptedAt: null });
+      expect(screen.getByText('Interrupted — the batch will retry it.')).toBeInTheDocument();
+      expect(screen.queryByText(/resuming automatically/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /cancel automatic resume/i })).not.toBeInTheDocument();
+    });
+
+    it('offers to cancel the automatic resume via the Stop handler', () => {
+      const { onStop } = renderCard(interrupted);
+      fireEvent.click(screen.getByRole('button', { name: /cancel automatic resume/i }));
+      expect(onStop).toHaveBeenCalledTimes(1);
+    });
+
+    it('disables the cancel button while the stop request is in flight', () => {
+      renderCard(interrupted, { isStopping: true });
+      expect(screen.getByRole('button', { name: /cancelling/i })).toBeDisabled();
+    });
+
+    it('renders the normal running card once the backend has resumed the run', () => {
+      const { rerender } = renderCard(interrupted);
+      rerender(
+        <AutoModeStatusCard
+          status={status({ autoStatus: 'running', autoStopReason: null, autoRoundsCompleted: 2 })}
+          onStop={vi.fn()}
+          isStopping={false}
+          rounds={[]}
+        />,
+      );
+      expect(screen.getByText(/round 3 in progress/i)).toBeInTheDocument();
+      expect(screen.queryByText(/resuming automatically/i)).not.toBeInTheDocument();
+    });
+
+    it('shows interrupted_too_often as a plain stopped reason, with no resume offered', () => {
+      renderCard({ autoStatus: 'stopped', autoStopReason: 'interrupted_too_often' });
+      expect(screen.getByText(/interrupted by server restarts too many times/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /cancel automatic resume/i })).not.toBeInTheDocument();
+    });
   });
 });

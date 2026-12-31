@@ -87,9 +87,32 @@ export interface ReportsConfig {
  */
 export interface AiRemediationConfig {
   altTextMode: 'apply-to-pdf' | 'guidance-only';
+  /**
+   * Which AI alt-text drafts are applied without a person: OFF applies
+   * every draft not held for another reason (the behaviour before this
+   * setting); HIGH applies drafts at 90% confidence or more, HIGH_MEDIUM
+   * at 70% or more, and NEVER holds every AI draft. A held draft opens a
+   * "Low confidence" review. Rule-based drafts are not affected. Absent
+   * on older backends, where it reads as OFF.
+   */
+  altTextAutoApplyThreshold?: AltTextAutoApplyThreshold;
   colorContrastMode: 'guidance-only' | 'disabled' | 'apply-to-pdf';
   linkTextMode: 'guidance-only' | 'disabled' | 'apply-to-pdf';
   bookmarkMode: 'guidance-only' | 'disabled' | 'apply-to-pdf';
+  /**
+   * Tenant-wide default for auto-detecting printed web addresses (plain
+   * text like "https://example.com" or "www.example.com") and turning them
+   * into real link annotations. Off (false) by default.
+   */
+  linkAutoUri: boolean;
+  /**
+   * Tenant-wide default for moving a link annotation so it sits on top of
+   * its own visible link text, instead of wherever the PDF producer
+   * originally placed it (sometimes offset from or covering unrelated
+   * text) -- fixes mis-clickable links without changing the link text
+   * itself. Off (false) by default.
+   */
+  linkAutoPlacement: boolean;
   /**
    * Tenant-wide default for "Full Auto Mode" (ninja-backend#823) -- when
    * true, a newly uploaded PDF job with no upload-time override
@@ -115,7 +138,28 @@ export interface AiRemediationConfig {
    * Off (false) by default.
    */
   fullQCDefault: boolean;
+  /**
+   * EPUB-from-certified-PDF (ninja-backend #904): tenant default for a PDF
+   * job's "Also produce accessible EPUB" flag. Off by default.
+   */
+  epubFromPdfDefault: boolean;
+  /**
+   * Whether an EPUB built from a certified PDF needs a Team Leader's
+   * release before delivery. On by default; a tenant can turn it off.
+   */
+  epubTlReleaseRequired: boolean;
+  /**
+   * "Certifying organisation", written into every released EPUB as
+   * a11y:certifiedBy (ninja-backend #945). No default: release is blocked
+   * until an admin sets it. Absent on older backends.
+   */
+  epubCertifyingOrganisation?: string | null;
+  /** Optional a11y:certifierCredential for released EPUBs. */
+  epubCertifierCredential?: string | null;
 }
+
+/** The tenant's alt-text auto-apply threshold (ninja-backend aiRemediation.altTextAutoApplyThreshold). */
+export type AltTextAutoApplyThreshold = 'OFF' | 'HIGH' | 'HIGH_MEDIUM' | 'NEVER';
 
 /**
  * Complete workflow configuration.
@@ -264,7 +308,7 @@ class TenantConfigService {
       // Matches the backend's own DEFAULT_AI_REMEDIATION_CONFIG for these
       // five fields, so a 403 (non-admin) or network failure still renders
       // something sensible rather than leaving the section blank.
-      return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false };
+      return { altTextMode: 'apply-to-pdf', altTextAutoApplyThreshold: 'OFF', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', linkAutoUri: false, linkAutoPlacement: false, fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true };
     }
   }
 

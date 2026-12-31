@@ -10,7 +10,10 @@
  */
 
 import { api } from './api';
-import type { AutoModeStatusResponse, BudgetEstimate, JobSettingsResponse, UpdateJobSettingsBody } from '@/types/pdfAutoMode.types';
+import type {
+  AutoModeStatusResponse, BudgetEstimate, JobEpubSettingsResponse, JobSettingsResponse,
+  UpdateJobEpubSettingsBody, UpdateJobSettingsBody,
+} from '@/types/pdfAutoMode.types';
 
 /**
  * Per-run overrides for a job with no linked Comparison Study trial — a
@@ -85,6 +88,16 @@ export async function updateJobSettings(jobId: string, updates: UpdateJobSetting
   return response.data.data;
 }
 
+/**
+ * PATCH /pdf/:jobId/settings/epub -- the "Also produce accessible EPUB"
+ * flag and/or the EPUB ISBN. Separate from updateJobSettings because the
+ * job owner's Team Leader may use it too.
+ */
+export async function updateJobEpubSettings(jobId: string, updates: UpdateJobEpubSettingsBody): Promise<JobEpubSettingsResponse> {
+  const response = await api.patch(`/pdf/${encodeURIComponent(jobId)}/settings/epub`, updates);
+  return response.data.data;
+}
+
 export const pdfAutoModeService = {
   startAutoMode,
   getAutoModeStatus,
@@ -92,4 +105,5 @@ export const pdfAutoModeService = {
   getBudgetEstimate,
   getJobSettings,
   updateJobSettings,
+  updateJobEpubSettings,
 };

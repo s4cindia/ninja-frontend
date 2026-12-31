@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { api } from '@/services/api';
+import { epubScoreCompleteness } from '@/utils/epubScoreCompleteness';
 
 interface UploadSummary {
   jobId: string;
@@ -144,6 +145,7 @@ export const EPUBAccessibility: React.FC = () => {
         issues: apiIssues,
         summaryBySource: data.summaryBySource,
         publisherProfile: data.publisherProfile ?? null,
+        scoreCompleteness: epubScoreCompleteness(data),
         stats: fixTypeStats ? { byFixType: fixTypeStats } : undefined,
       };
       setAuditResult(fullResult);
@@ -229,6 +231,7 @@ export const EPUBAccessibility: React.FC = () => {
         issues: apiIssues.length > 0 ? apiIssues : (isDemoJob ? generateDemoIssues(issuesSummary) : []),
         summaryBySource: data.summaryBySource,
         publisherProfile: data.publisherProfile ?? null,
+        scoreCompleteness: epubScoreCompleteness(data),
         stats: fixTypeStats ? { byFixType: fixTypeStats } : undefined,
       };
       setAuditResult(fullResult);

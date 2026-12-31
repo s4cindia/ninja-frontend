@@ -80,6 +80,20 @@ interface DocumentUploaderProps {
    * for this file; set only here (no PATCH support after upload).
    */
   fullQC?: boolean;
+  /**
+   * PDF-only, EPUB-from-certified-PDF: "Also produce accessible EPUB" for
+   * this file. Same "absent means inherit the tenant default
+   * (aiRemediation.epubFromPdfDefault)" contract as fullQC above.
+   */
+  produceAccessibleEpub?: boolean;
+  /** PDF-only: the publisher's EPUB ISBN-13; the backend validates it (400 INVALID_EPUB_ISBN). */
+  epubIsbn?: string;
+  /**
+   * When set, the upload can't start (button disabled with this text, no
+   * auto-upload): e.g. the page's EPUB ISBN field holds a typo, which would
+   * otherwise only be refused after the whole file was sent.
+   */
+  uploadBlockedReason?: string;
 }
 
 interface EPUBUploaderProps {
@@ -116,6 +130,9 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
   fullAutoMode,
   autoEscalateOnStall,
   fullQC,
+  produceAccessibleEpub,
+  epubIsbn,
+  uploadBlockedReason,
 }) => {
   const [state, setState] = useState<UploadState>('idle');
   const [progress, setProgress] = useState(0);
@@ -285,7 +302,7 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
 
   // Auto-upload when workflow is enabled and file is selected
   useEffect(() => {
-    if (selectedFile && workflowEnabled && state === 'idle') {
+    if (selectedFile && workflowEnabled && state === 'idle' && !uploadBlockedReason) {
       // Small delay to show the selected file UI before upload starts
       const timer = setTimeout(() => {
         handleUpload();
@@ -293,7 +310,7 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
       return () => clearTimeout(timer);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedFile, workflowEnabled, state]);
+  }, [selectedFile, workflowEnabled, state, uploadBlockedReason]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -331,7 +348,7 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
   }, [handleFileSelect]);
 
   const handleUpload = async () => {
-    if (!selectedFile) return;
+    if (!selectedFile || uploadBlockedReason) return;
 
     setState('uploading');
     uploadStartRef.current = new Date();
@@ -376,12 +393,15 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
           setUploadNow(Date.now());
         },
         endpoint.directUpload,
-        (assigneeUserId || fullAutoMode !== undefined || autoEscalateOnStall !== undefined || fullQC !== undefined)
+        (assigneeUserId || fullAutoMode !== undefined || autoEscalateOnStall !== undefined || fullQC !== undefined
+          || produceAccessibleEpub !== undefined || epubIsbn)
           ? {
               ...(assigneeUserId ? { assigneeUserId } : {}),
               ...(fullAutoMode !== undefined ? { fullAutoMode: String(fullAutoMode) } : {}),
               ...(autoEscalateOnStall !== undefined ? { autoEscalateOnStall: String(autoEscalateOnStall) } : {}),
               ...(fullQC !== undefined ? { fullQC: String(fullQC) } : {}),
+              ...(produceAccessibleEpub !== undefined ? { produceAccessibleEpub: String(produceAccessibleEpub) } : {}),
+              ...(epubIsbn ? { epubIsbn } : {}),
             }
           : undefined
       );
@@ -408,6 +428,8 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
           ...(fullAutoMode !== undefined ? { fullAutoMode } : {}),
           ...(autoEscalateOnStall !== undefined ? { autoEscalateOnStall } : {}),
           ...(fullQC !== undefined ? { fullQC } : {}),
+          ...(produceAccessibleEpub !== undefined ? { produceAccessibleEpub } : {}),
+          ...(epubIsbn ? { epubIsbn } : {}),
         });
         const responseData = response.data.data || response.data;
         jobId = responseData.jobId || responseData.id;
@@ -540,11 +562,24 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
               </Button>
             </div>
             {!workflowEnabled && (
-              <Button onClick={handleUpload} className="w-full max-w-xs">
-                Start Accessibility Audit
-              </Button>
+              <>
+                <Button
+                  onClick={handleUpload}
+                  disabled={!!uploadBlockedReason}
+                  title={uploadBlockedReason}
+                  className="w-full max-w-xs"
+                >
+                  Start Accessibility Audit
+                </Button>
+              </>
             )}
-            {workflowEnabled && (
+            {/* Shown whatever workflowEnabled is: with the workflow on, the
+                auto-upload is held too, and the spinner below would
+                otherwise claim it is starting. */}
+            {uploadBlockedReason && (
+              <p className="text-xs text-red-600">{uploadBlockedReason}</p>
+            )}
+            {workflowEnabled && !uploadBlockedReason && (
               <div className="text-center space-y-2">
                 <div className="flex items-center justify-center gap-2">
                   <Loader2 className="h-4 w-4 animate-spin text-primary-600" />

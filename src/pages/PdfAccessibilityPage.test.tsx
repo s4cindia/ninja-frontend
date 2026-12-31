@@ -25,7 +25,7 @@ vi.mock('@/services/team.service', () => ({
 const mockListTeamExecutives = vi.mocked(teamService.listTeamExecutives);
 
 vi.mock('@/components/epub/EPUBUploader', () => ({
-  DocumentUploader: ({ onUploadComplete, onJobCreated, onError, acceptedFileTypes, endpoints, assigneeUserId, fullAutoMode, autoEscalateOnStall, fullQC }: {
+  DocumentUploader: ({ onUploadComplete, onJobCreated, onError, acceptedFileTypes, endpoints, assigneeUserId, fullAutoMode, autoEscalateOnStall, fullQC, produceAccessibleEpub, epubIsbn, uploadBlockedReason }: {
     onUploadComplete: (summary: { jobId: string }) => void;
     onJobCreated?: (jobId: string) => void;
     onError: (error: string) => void;
@@ -35,6 +35,9 @@ vi.mock('@/components/epub/EPUBUploader', () => ({
     fullAutoMode?: boolean;
     autoEscalateOnStall?: boolean;
     fullQC?: boolean;
+    produceAccessibleEpub?: boolean;
+    epubIsbn?: string;
+    uploadBlockedReason?: string;
   }) => (
     <div data-testid="document-uploader">
       <div>Accepted Types: {acceptedFileTypes?.join(', ')}</div>
@@ -43,6 +46,9 @@ vi.mock('@/components/epub/EPUBUploader', () => ({
       <div>Full Auto Mode: {fullAutoMode === undefined ? '(unset)' : String(fullAutoMode)}</div>
       <div>Auto-escalate on stall: {autoEscalateOnStall === undefined ? '(unset)' : String(autoEscalateOnStall)}</div>
       <div>Full QC: {fullQC === undefined ? '(unset)' : String(fullQC)}</div>
+      <div>Produce EPUB: {produceAccessibleEpub === undefined ? '(unset)' : String(produceAccessibleEpub)}</div>
+      <div>EPUB ISBN: {epubIsbn ?? '(unset)'}</div>
+      <div>Upload blocked: {uploadBlockedReason ?? '(no)'}</div>
       <button onClick={() => onUploadComplete({ jobId: 'test-job-123' })}>
         Upload Success
       </button>
@@ -476,6 +482,67 @@ describe('PdfAccessibilityPage', () => {
 
       await user.click(checkbox);
       expect(screen.getByText('Full QC: (unset)')).toBeInTheDocument();
+    });
+  });
+
+  describe('Also produce accessible EPUB', () => {
+    // Synthetic, checksum-valid ISBN-13s only (public repo).
+    it('is unchecked by default, omits the flag, and hides the ISBN field', () => {
+      renderPage();
+
+      expect(screen.getByRole('checkbox', { name: 'Also produce accessible EPUB' })).toHaveAttribute('aria-checked', 'false');
+      expect(screen.getByText('Produce EPUB: (unset)')).toBeInTheDocument();
+      expect(screen.queryByLabelText(/EPUB ISBN/)).not.toBeInTheDocument();
+    });
+
+    it('passes produceAccessibleEpub={true} once checked; the ISBN is optional', async () => {
+      const user = userEvent.setup();
+      renderPage();
+
+      await user.click(screen.getByRole('checkbox', { name: 'Also produce accessible EPUB' }));
+
+      expect(screen.getByText('Produce EPUB: true')).toBeInTheDocument();
+      expect(screen.getByLabelText(/EPUB ISBN/)).toBeInTheDocument();
+      expect(screen.getByText('EPUB ISBN: (unset)')).toBeInTheDocument();
+      expect(screen.getByText('Upload blocked: (no)')).toBeInTheDocument();
+    });
+
+    it('passes a pasted ISBN as 13 bare digits', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(screen.getByRole('checkbox', { name: 'Also produce accessible EPUB' }));
+
+      await user.type(screen.getByLabelText(/EPUB ISBN/), '978-0-306-40615-7');
+
+      expect(screen.getByText('EPUB ISBN: 9780306406157')).toBeInTheDocument();
+      expect(screen.getByText('Upload blocked: (no)')).toBeInTheDocument();
+    });
+
+    it('blocks the upload while the ISBN has a wrong check digit', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(screen.getByRole('checkbox', { name: 'Also produce accessible EPUB' }));
+
+      await user.type(screen.getByLabelText(/EPUB ISBN/), '9781861972713');
+
+      expect(screen.getByLabelText(/EPUB ISBN/)).toHaveAttribute('aria-invalid', 'true');
+      expect(screen.getByText(/Not a valid ISBN-13/)).toBeInTheDocument();
+      expect(screen.getByText('EPUB ISBN: (unset)')).toBeInTheDocument();
+      expect(screen.getByText(/Upload blocked: Fix the EPUB ISBN/)).toBeInTheDocument();
+    });
+
+    it('drops the ISBN and the block when the box is unchecked again', async () => {
+      const user = userEvent.setup();
+      renderPage();
+      const checkbox = screen.getByRole('checkbox', { name: 'Also produce accessible EPUB' });
+      await user.click(checkbox);
+      await user.type(screen.getByLabelText(/EPUB ISBN/), '97818619727');
+
+      await user.click(checkbox);
+
+      expect(screen.getByText('Produce EPUB: (unset)')).toBeInTheDocument();
+      expect(screen.getByText('EPUB ISBN: (unset)')).toBeInTheDocument();
+      expect(screen.getByText('Upload blocked: (no)')).toBeInTheDocument();
     });
   });
 });

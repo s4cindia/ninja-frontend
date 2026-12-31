@@ -19,11 +19,11 @@ const PAGE_TYPES = [
 ];
 
 const TITLES = [
-  'Govoni_Lovell',
-  'Acharya',
-  'Aulakh',
-  'Logan-Scholer',
-  'CrossbillsAndConifers',
+  'X15',
+  'X12',
+  'X10',
+  'X16',
+  'X17',
 ];
 
 const HEADER_ROWS = 1;
@@ -161,7 +161,7 @@ function expandRangeList() {
 
   const titleResp = ui.prompt(
     'Expand range list (1/3)',
-    'Title (e.g. Govoni_Lovell):',
+    'Title (e.g. X15):',
     ui.ButtonSet.OK_CANCEL
   );
   if (titleResp.getSelectedButton() !== ui.Button.OK) return;

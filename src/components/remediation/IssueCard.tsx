@@ -1,18 +1,30 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Zap, CheckCircle, AlertTriangle, FileText, ExternalLink, ChevronDown, ChevronUp, HelpCircle, Wrench, User, Sparkles, Info, Loader2, ShieldAlert, Copy, Check } from 'lucide-react';
+import { Zap, CheckCircle, AlertTriangle, FileText, ExternalLink, ChevronDown, ChevronUp, HelpCircle, Wrench, User, Sparkles, Info, Loader2, ShieldAlert, Copy, Check, MinusCircle } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { cn } from '@/utils/cn';
 import { Tooltip } from '../ui/Tooltip';
 import { SourceBadge } from '../audit';
-import { api, getErrorMessage, getRemediationCycleLockDetails, remediationCycleSourceMessage, type RemediationCycleSource } from '@/services/api';
+import { MarkReviewedDialog, type ReviewDecision } from './MarkReviewedDialog';
+import { api, getErrorMessage, getRemediationCycleLockDetails, isAutoModeLockHeldError, remediationCycleSourceMessage, AUTO_MODE_LOCK_MESSAGE, type RemediationCycleSource } from '@/services/api';
 import type { PdfAuditIssue } from '@/types/pdf.types';
+
+function formatTimestamp(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
+
+/** Only these statuses get the Approve/Apply/Dismiss actions -- checked at
+ * runtime, since the API can return a status this build doesn't know. */
+function isActionableStatus(status: string): boolean {
+  return status === 'pending' || status === 'approved';
+}
 
 export interface AiAnalysis {
   id: string;
   jobId: string;
   issueId: string;
-  /** Stable identity of the finding this row was generated for (buildIssueFingerprint, backend). issue.id churns across re-audits; only shown when it matches the current issue's own fingerprint -- see QC brief Theme A (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md). Null on rows created before this column existed. */
+  /** Stable identity of the finding this row was generated for (buildIssueFingerprint, backend). issue.id churns across re-audits; only shown when it matches the current issue's own fingerprint -- see QC brief Theme A (internal 2026-11-23 QC brief). Null on rows created before this column existed. */
   issueFingerprint?: string | null;
   suggestionType: string;
   value: string | null;
@@ -23,7 +35,14 @@ export interface AiAnalysis {
   rationale: string;
   model: string;
   applyMode: 'apply-to-pdf' | 'guidance-only' | 'auto-resolve';
-  status: 'pending' | 'approved' | 'rejected' | 'applied' | 'failed';
+  /**
+   * 'not-applicable' is terminal: nothing to apply (e.g. the image is already
+   * inside tagged content -- backend NOT_APPLICABLE_STATUS), with the reason
+   * in `lastErrorReason`. A status the backend adds later that this build
+   * doesn't know is rendered neutrally, never as pending (see
+   * isActionableStatus).
+   */
+  status: 'pending' | 'approved' | 'rejected' | 'applied' | 'failed' | 'not-applicable';
   /** Set once status reaches 'failed' (recordApplyFailure, ai-analysis.service.ts) -- the same reason text shown transiently in the Apply All results modal, given a durable home here so it can still be read after that modal closes. */
   lastErrorReason?: string | null;
   requiresManualReview?: boolean;
@@ -34,7 +53,7 @@ export interface AiAnalysis {
    * identical finding anyway -- the change may not have taken effect or
    * may not have been saved. `status` is reset to its default (not
    * 'applied') whenever this is true. See QC brief Theme B
-   * (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md).
+   * (internal 2026-11-23 QC brief).
    */
   appliedButUnresolved?: boolean;
   /** Set the moment `status` transitions to 'applied'; null/undefined otherwise. */
@@ -45,9 +64,24 @@ export interface AiAnalysis {
    * "Keep short alt". NOT `status`: once the short-alt baseline
    * auto-applies, `status` is already 'applied', long before any human
    * has reviewed the long description. See QC brief Theme B3
-   * (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md).
+   * (internal 2026-11-23 QC brief).
    */
   manualReviewCompletedAt?: string | null;
+  /**
+   * "Mark reviewed" (design approved 2026-12-22, PDF only): whether this row
+   * may carry a human review decision -- guidance-only, or flagged
+   * requiresManualReview, per the backend's own canReviewIssue guard. Always
+   * read from here, never re-derived locally from applyMode/
+   * requiresManualReview.
+   */
+  canReview?: boolean;
+  reviewedAt?: string | null;
+  /** User id who recorded the decision -- only reviewedByName is ever shown. */
+  reviewedBy?: string | null;
+  /** Resolved display name for reviewedBy, read at GET time (never stored). */
+  reviewedByName?: string | null;
+  reviewReason?: string | null;
+  reviewDecision?: ReviewDecision | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -105,6 +139,15 @@ interface IssueCardProps {
   onApplyError?: () => void;
   /** True while a Comparison Study trial is running Auto Mode — the backend loop owns approve/apply/dismiss decisions, so per-issue manual actions are disabled to avoid racing it. */
   disableManualActions?: boolean;
+  /**
+   * "Mark reviewed" (PDF only): whether the caller's backend data says this
+   * issue may be marked reviewed. Computed by the caller from
+   * aiSuggestion.canReview when a suggestion row exists, or from the
+   * backend's manualOnlyIssueCodes list when it doesn't (no row to read
+   * canReview off at all) -- never derived here from applyMode/
+   * requiresManualReview.
+   */
+  canReview?: boolean;
 }
 
 /** Comparison Study Auto Mode auto-approved this suggestion — no operator reviewed it. */
@@ -156,6 +199,55 @@ function CopyableAltTextBlock({ label, text }: { label: string; text: string }) 
   );
 }
 
+/** "Mark reviewed" reviewed-state display -- replaces whatever was the
+ * action area for a reviewable card shape (the blue/amber AI box's content,
+ * or the no-suggestion footer panel) once a human review decision is on
+ * record. Shared across all card shapes so the reviewed appearance is
+ * identical regardless of what the card looked like before review. */
+function ReviewedBlock({
+  decision,
+  reason,
+  reviewedByName,
+  reviewedAt,
+  onUndo,
+  undoing,
+  disabled,
+  undoButtonRef,
+}: {
+  decision: ReviewDecision | null | undefined;
+  reason: string | null | undefined;
+  reviewedByName: string | null | undefined;
+  reviewedAt: string | null | undefined;
+  onUndo: () => void;
+  undoing: boolean;
+  disabled?: boolean;
+  undoButtonRef?: React.Ref<HTMLButtonElement>;
+}) {
+  const decisionLabel = decision === 'resolved' ? 'Resolved' : decision === 'acknowledged' ? 'Acknowledged' : decision;
+  return (
+    <div className="flex items-start gap-2 p-2 bg-gray-50 rounded border border-gray-200 text-xs" onClick={(e) => e.stopPropagation()}>
+      <CheckCircle size={13} className="text-gray-500 flex-shrink-0 mt-0.5" />
+      <div className="flex-1 min-w-0">
+        <span className="font-medium text-gray-800">{decisionLabel}</span>
+        {reason && <p className="text-gray-700 mt-0.5 leading-relaxed">{reason}</p>}
+        <p className="text-gray-400 mt-1">
+          {reviewedByName ?? 'Unknown reviewer'}
+          {reviewedAt ? ` · ${formatTimestamp(reviewedAt)}` : ''}
+        </p>
+      </div>
+      <button
+        ref={undoButtonRef}
+        type="button"
+        className="px-2 py-0.5 bg-white text-gray-600 border border-gray-300 rounded hover:bg-gray-50 transition-colors disabled:opacity-50 flex-shrink-0"
+        onClick={onUndo}
+        disabled={disabled || undoing}
+      >
+        {undoing ? <><Loader2 size={11} className="inline animate-spin" /> Undoing…</> : 'Undo review'}
+      </button>
+    </div>
+  );
+}
+
 export function IssueCard({
   issue,
   className,
@@ -173,12 +265,22 @@ export function IssueCard({
   remediationCycleSource = null,
   onApplyError,
   disableManualActions = false,
+  canReview = false,
 }: IssueCardProps) {
   const isPdf = isPdfIssue(issue);
   const [explanationOpen, setExplanationOpen] = useState(false);
+  const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
+  const markReviewedTriggerRef = useRef<HTMLButtonElement>(null);
+  const reviewedUndoButtonRef = useRef<HTMLButtonElement>(null);
+  // Set by markReviewedMutation/unmarkReviewedMutation's own onSuccess right
+  // before the state change that will show/hide the corresponding button;
+  // consumed once by the effect below, so a review-state change driven by
+  // someone ELSE's edit arriving through polling (not this card's own
+  // mutation) never steals focus.
+  const pendingReviewFocusRef = useRef<'trigger' | 'undo' | null>(null);
   const [failureExplanationOpen, setFailureExplanationOpen] = useState(false);
   const [editedValue, setEditedValue] = useState<string | null>(null);
-  // QC brief Theme B3 (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md):
+  // QC brief Theme B3 (internal 2026-11-23 QC brief):
   // defaults to the AI-drafted extendedAlt so "accept the draft as-is" is
   // a single click; null once the operator starts editing (render prefers
   // this over aiSuggestion.extendedAlt, same convention as editedValue).
@@ -203,6 +305,10 @@ export function IssueCard({
       queryClient.invalidateQueries({ queryKey: ['ai-analysis', jobId] });
     },
     onError: (err: unknown) => {
+      if (isAutoModeLockHeldError(err)) {
+        toast.error(AUTO_MODE_LOCK_MESSAGE);
+        return;
+      }
       const message = err instanceof Error ? err.message : 'Failed to update status';
       toast.error(message);
     },
@@ -288,6 +394,86 @@ export function IssueCard({
     },
     onError: (err: unknown) => toast.error(getErrorMessage(err)),
   });
+
+  // "Mark reviewed" (design approved 2026-12-22, PDF only): records a human
+  // review decision independent of whether this issue has an AI-generated
+  // suggestion to apply at all -- same canReview gate as the header button.
+  const markReviewedMutation = useMutation({
+    mutationFn: async ({ decision, reason }: { decision: ReviewDecision; reason: string }) => {
+      if (!jobId) throw new Error('Missing jobId');
+      const res = await api.post<{ data: AiAnalysis }>(
+        `/pdf/${jobId}/ai-analysis/${issue.id}/review`,
+        { decision, reason }
+      );
+      return res.data.data;
+    },
+    onSuccess: (updated) => {
+      onAiSuggestionChange?.(updated);
+      queryClient.invalidateQueries({ queryKey: ['ai-analysis', jobId] });
+      // The dialog closes and the trigger is replaced by the reviewed block's
+      // "Undo review" button in the same update -- move focus there once it
+      // renders instead of leaving it on the about-to-vanish Save button.
+      pendingReviewFocusRef.current = 'undo';
+      setReviewDialogOpen(false);
+      toast.success('Marked reviewed');
+    },
+    // Dialog stays open (no setReviewDialogOpen here) and MarkReviewedDialog
+    // only resets its decision/reason on re-open, not on error -- the typed
+    // reason survives this toast so the operator can just retry.
+    onError: (err: unknown) => {
+      toast.error(isAutoModeLockHeldError(err) ? AUTO_MODE_LOCK_MESSAGE : getErrorMessage(err));
+    },
+  });
+
+  const unmarkReviewedMutation = useMutation({
+    mutationFn: async () => {
+      if (!jobId) throw new Error('Missing jobId');
+      const res = await api.delete<{ data: AiAnalysis }>(`/pdf/${jobId}/ai-analysis/${issue.id}/review`);
+      return res.data.data;
+    },
+    onSuccess: (updated) => {
+      onAiSuggestionChange?.(updated);
+      queryClient.invalidateQueries({ queryKey: ['ai-analysis', jobId] });
+      // "Undo review" (the button that was just clicked) is replaced by the
+      // "Mark reviewed" trigger in the same update -- move focus there.
+      pendingReviewFocusRef.current = 'trigger';
+      toast.success('Review undone');
+    },
+    onError: (err: unknown) => {
+      toast.error(isAutoModeLockHeldError(err) ? AUTO_MODE_LOCK_MESSAGE : getErrorMessage(err));
+    },
+  });
+
+  const isReviewed = !!aiSuggestion?.reviewedAt;
+
+  useEffect(() => {
+    const target = pendingReviewFocusRef.current;
+    if (!target) return;
+    pendingReviewFocusRef.current = null;
+    if (target === 'undo') reviewedUndoButtonRef.current?.focus();
+    else markReviewedTriggerRef.current?.focus();
+  }, [isReviewed]);
+
+  // This card instance can be reused (same React key = issue.id) across a
+  // job switch on PdfAuditResultsPage -- force-close a dialog left open
+  // against the PREVIOUS job rather than let Save submit its typed decision
+  // under the new jobId/issue. Re-audit within the same job already gets a
+  // fresh issue.id (and so a fresh key/instance) whenever a finding's id
+  // actually changes, so jobId is the only subject change this needs to watch.
+  useEffect(() => {
+    setReviewDialogOpen(false);
+  }, [jobId]);
+
+  // Stable identity -- an inline arrow here would change on every render
+  // (e.g. each AI-analysis poll tick while the dialog is open), and Dialog's
+  // own focus-trap effect (src/components/ui/Dialog.tsx) depends on this
+  // callback, so an unstable reference re-ran it on every poll and yanked
+  // focus back to the first radio out from under anyone typing a reason.
+  const handleReviewDialogOpenChange = useCallback((open: boolean) => {
+    setReviewDialogOpen(open);
+    if (!open) markReviewedTriggerRef.current?.focus();
+  }, []);
+
   // PDF issues may arrive with `code` (backend) or `ruleId` (type definition) — handle both
   const issueCode = isPdf
     ? (issue as PdfAuditIssue).ruleId || (issue as unknown as { code?: string }).code
@@ -388,6 +574,7 @@ export function IssueCard({
   };
 
   return (
+    <>
     <div
       id={`issue-card-${issue.id}`}
       className={cn(
@@ -400,6 +587,11 @@ export function IssueCard({
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
       onKeyDown={onClick ? (e) => {
+        // Only the card's own keydown, not one bubbled up from a nested
+        // control (e.g. "Mark reviewed"/"Undo review") -- otherwise this
+        // handler's preventDefault() cancels the nested button's own
+        // native Enter/Space activation and fires the card's onClick instead.
+        if (e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onClick();
@@ -427,6 +619,16 @@ export function IssueCard({
             )}>
               {issue.severity}
             </span>
+
+            {/* Advisory issues flag a best-practice gap, not a scored
+                accessibility failure -- labeled in plain text (not color
+                alone) so it reads correctly even without the severity
+                badge's color cue. */}
+            {isPdf && (issue as PdfAuditIssue).advisory === true && (
+              <span className="px-2 py-0.5 text-xs font-medium rounded-full bg-gray-100 text-gray-600">
+                Best practice (not scored)
+              </span>
+            )}
 
             {/* Provenance Badge — which engine found this (Ninja's own checks vs. the
                 external veraPDF/pdfa11y validators). Purely informational, not shown
@@ -495,6 +697,21 @@ export function IssueCard({
         <div className="flex gap-2 flex-shrink-0 ml-2">
           {!isPdf && getFixTypeBadge()}
           {!isPdf && getConfidenceBadge()}
+          {isPdf && canReview && !isReviewed && (
+            <button
+              ref={markReviewedTriggerRef}
+              type="button"
+              className="px-2 py-1 bg-white text-gray-700 border border-gray-300 rounded text-xs hover:bg-gray-50 transition-colors disabled:opacity-50"
+              onClick={(e) => {
+                e.stopPropagation();
+                setReviewDialogOpen(true);
+              }}
+              disabled={disableManualActions}
+              title={disableManualActions ? 'Auto Remediation is running — manual actions are disabled.' : undefined}
+            >
+              Mark reviewed
+            </button>
+          )}
         </div>
       </div>
 
@@ -504,8 +721,7 @@ export function IssueCard({
           className="mt-3 border-t border-current/10 pt-3"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* QC brief Theme B3 (docs/qc/2026-11-23-ninja-qc-karsaklian-
-              brief.md): requiresManualReview alone used to always mean
+          {/* QC brief Theme B3 (internal 2026-11-23 QC brief): requiresManualReview alone used to always mean
               "fully guidance-only, nothing auto-applied" -- now a row can
               ALSO have requiresManualReview: true with applyMode:
               'apply-to-pdf' and status: 'applied' (a short-alt baseline
@@ -514,21 +730,34 @@ export function IssueCard({
               apply-to-pdf branch below (which renders its own, distinct
               completion UI), not this generic guidance-only box. */}
           {aiSuggestion.requiresManualReview && aiSuggestion.applyMode !== 'apply-to-pdf' ? (
-            <div className="flex items-start gap-2 p-2 bg-amber-50 rounded border border-amber-200 text-xs">
-              <ShieldAlert size={13} className="text-amber-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <span className="font-medium text-amber-800">Manual Review Required</span>
-                <p className="text-amber-700 mt-0.5 leading-relaxed">
-                  {aiSuggestion.guidance || 'This issue requires a subject matter expert to review and remediate.'}
-                </p>
-                {(aiSuggestion.value || aiSuggestion.extendedAlt) && (
-                  <div className="mt-2 space-y-1.5" onClick={(e) => e.stopPropagation()}>
-                    {aiSuggestion.value && <CopyableAltTextBlock label="Short alt text" text={aiSuggestion.value} />}
-                    {aiSuggestion.extendedAlt && <CopyableAltTextBlock label="Long description" text={aiSuggestion.extendedAlt} />}
-                  </div>
-                )}
+            isReviewed ? (
+              <ReviewedBlock
+                decision={aiSuggestion.reviewDecision}
+                reason={aiSuggestion.reviewReason}
+                reviewedByName={aiSuggestion.reviewedByName}
+                reviewedAt={aiSuggestion.reviewedAt}
+                onUndo={() => unmarkReviewedMutation.mutate()}
+                undoing={unmarkReviewedMutation.isPending}
+                disabled={disableManualActions}
+                undoButtonRef={reviewedUndoButtonRef}
+              />
+            ) : (
+              <div className="flex items-start gap-2 p-2 bg-amber-50 rounded border border-amber-200 text-xs">
+                <ShieldAlert size={13} className="text-amber-600 flex-shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <span className="font-medium text-amber-800">Manual Review Required</span>
+                  <p className="text-amber-700 mt-0.5 leading-relaxed">
+                    {aiSuggestion.guidance || 'This issue requires a subject matter expert to review and remediate.'}
+                  </p>
+                  {(aiSuggestion.value || aiSuggestion.extendedAlt) && (
+                    <div className="mt-2 space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                      {aiSuggestion.value && <CopyableAltTextBlock label="Short alt text" text={aiSuggestion.value} />}
+                      {aiSuggestion.extendedAlt && <CopyableAltTextBlock label="Long description" text={aiSuggestion.extendedAlt} />}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )
           ) : aiSuggestion.applyMode === 'auto-resolve' ? (
             <div className="flex items-start gap-2 p-2 bg-green-50 rounded border border-green-200 text-xs">
               <CheckCircle size={13} className="text-green-600 flex-shrink-0 mt-0.5" />
@@ -538,18 +767,31 @@ export function IssueCard({
               </div>
             </div>
           ) : aiSuggestion.applyMode === 'guidance-only' ? (
-            <div className="flex items-start gap-2 p-2 bg-blue-50 rounded border border-blue-200 text-xs">
-              <Info size={13} className="text-blue-600 flex-shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2 mb-1">
-                  <span className="font-medium text-blue-800">AI Guidance</span>
-                  <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded">
-                    {Math.round(aiSuggestion.confidence * 100)}%
-                  </span>
+            isReviewed ? (
+              <ReviewedBlock
+                decision={aiSuggestion.reviewDecision}
+                reason={aiSuggestion.reviewReason}
+                reviewedByName={aiSuggestion.reviewedByName}
+                reviewedAt={aiSuggestion.reviewedAt}
+                onUndo={() => unmarkReviewedMutation.mutate()}
+                undoing={unmarkReviewedMutation.isPending}
+                disabled={disableManualActions}
+                undoButtonRef={reviewedUndoButtonRef}
+              />
+            ) : (
+              <div className="flex items-start gap-2 p-2 bg-blue-50 rounded border border-blue-200 text-xs">
+                <Info size={13} className="text-blue-600 flex-shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="font-medium text-blue-800">AI Guidance</span>
+                    <span className="px-1.5 py-0.5 bg-blue-100 text-blue-700 rounded">
+                      {Math.round(aiSuggestion.confidence * 100)}%
+                    </span>
+                  </div>
+                  <p className="text-blue-700 leading-relaxed">{aiSuggestion.guidance || aiSuggestion.rationale}</p>
                 </div>
-                <p className="text-blue-700 leading-relaxed">{aiSuggestion.guidance || aiSuggestion.rationale}</p>
               </div>
-            </div>
+            )
           ) : (
             /* apply-to-pdf mode */
             <div className="p-2 bg-purple-50 rounded border border-purple-200 text-xs">
@@ -612,6 +854,16 @@ export function IssueCard({
                       {applyMutation.isPending ? <><Loader2 size={11} className="animate-spin" /> Retrying…</> : 'Retry'}
                     </button>
                   </div>
+                ) : aiSuggestion.status === 'not-applicable' ? (
+                  // Terminal: nothing to apply, so nothing to decide -- no
+                  // Approve/Apply/Dismiss. The reason is shown below.
+                  <span className="flex items-center gap-1 text-gray-600 font-medium">
+                    <MinusCircle size={12} /> Not applicable
+                  </span>
+                ) : !isActionableStatus(aiSuggestion.status) ? (
+                  // A status this build doesn't know: shown as-is, without
+                  // actions, rather than falling through to the pending UI.
+                  <span className="text-gray-500 italic">Status: {String(aiSuggestion.status)}</span>
                 ) : (
                   <div className="flex items-center gap-1.5">
                     {aiSuggestion.status === 'approved' ? (
@@ -665,14 +917,22 @@ export function IssueCard({
                 />
               ) : (
                 <p className="text-purple-700 leading-relaxed font-mono break-all">
-                  {aiSuggestion.value || aiSuggestion.guidance}
+                  {/* A row held on the manual review list while terminal
+                      'not-applicable' (e.g. a contrast fix withheld as a
+                      possible detection false positive) carries its reason
+                      in guidance, but may still carry a stale `value` left
+                      over from before the review was triggered (color-
+                      contrast-fix's own corrected-color string) -- guidance
+                      must win here, or the reason never surfaces. */}
+                  {aiSuggestion.status === 'not-applicable' && aiSuggestion.requiresManualReview && !aiSuggestion.manualReviewCompletedAt
+                    ? (aiSuggestion.guidance || aiSuggestion.value)
+                    : (aiSuggestion.value || aiSuggestion.guidance)}
                 </p>
               )}
               {aiSuggestion.rationale && (
                 <p className="text-purple-500 mt-1 italic">{aiSuggestion.rationale}</p>
               )}
-              {/* QC brief Theme B3 (docs/qc/2026-11-23-ninja-qc-karsaklian-
-                  brief.md): status is already 'applied' the instant the
+              {/* QC brief Theme B3 (internal 2026-11-23 QC brief): status is already 'applied' the instant the
                   short-alt baseline auto-applies -- this is a DIFFERENT,
                   still-open state (the long description has not been
                   reviewed yet), distinct from a plain "Applied" row. */}
@@ -717,6 +977,14 @@ export function IssueCard({
                     </button>
                   </div>
                 </div>
+              )}
+              {/* Skipped when requiresManualReview is active: that case's
+                  lastErrorReason is the same text as guidance (already
+                  shown above), not a second, distinct reason. */}
+              {aiSuggestion.status === 'not-applicable' && aiSuggestion.lastErrorReason && !aiSuggestion.requiresManualReview && (
+                <p className="mt-1.5 pt-1.5 border-t border-purple-200/60 text-gray-600 leading-relaxed">
+                  {aiSuggestion.lastErrorReason}
+                </p>
               )}
               {aiSuggestion.status === 'failed' && aiSuggestion.lastErrorReason && (
                 <div className="mt-1.5 pt-1.5 border-t border-purple-200/60">
@@ -817,6 +1085,15 @@ export function IssueCard({
         </div>
       )}
     </div>
+    {isPdf && (
+      <MarkReviewedDialog
+        open={reviewDialogOpen}
+        onOpenChange={handleReviewDialogOpenChange}
+        onSubmit={(decision, reason) => markReviewedMutation.mutate({ decision, reason })}
+        submitting={markReviewedMutation.isPending}
+      />
+    )}
+    </>
   );
 }
 

@@ -2,13 +2,15 @@
  * Comparison Study "Auto Mode" — job-scoped hooks
  */
 
+import axios from 'axios';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { getErrorMessage } from '@/services/api';
 import { pdfAutoModeService } from '@/services/pdfAutoMode.service';
 import type { StartAutoModeOverrides } from '@/services/pdfAutoMode.service';
 import { pdfRemediationService } from '@/services/pdf-remediation.service';
 import { msBetween } from '@/utils/pdfPhaseStepper';
-import type { RemediationHistoryRun, RemediationHistoryEvent } from '@/types/pdf-remediation.types';
-import type { UpdateJobSettingsBody } from '@/types/pdfAutoMode.types';
+import type { RegressionDetails, RemediationHistoryRun, RemediationHistoryEvent } from '@/types/pdf-remediation.types';
+import type { AutoModeStatusResponse, JobSettingsResponse, UpdateJobEpubSettingsBody, UpdateJobSettingsBody } from '@/types/pdfAutoMode.types';
 
 export type { StartAutoModeOverrides };
 
@@ -83,9 +85,58 @@ export function useAutoModeStatus(jobId: string | undefined) {
     queryKey: STATUS_KEY(jobId ?? ''),
     queryFn: () => pdfAutoModeService.getAutoModeStatus(jobId!),
     enabled: !!jobId,
-    refetchInterval: (query) =>
-      query.state.data?.autoStatus === 'running' || query.state.data?.pendingFullAutoMode ? 5000 : false,
+    refetchInterval: (query) => autoModeStatusPollInterval(query.state.data),
   });
+}
+
+/** Poll cadence while a run interrupted by a server restart waits to be resumed. */
+export const AUTO_MODE_RESUME_POLL_MS = 15000;
+
+/**
+ * True while a run interrupted by a server restart is waiting for the
+ * backend's automatic resume. The status API reports such a run as stopped /
+ * 'interrupted' WITH autoInterruptedAt (ninja-backend#962). A batch item's
+ * run is never resumed automatically: the batch cancels the resume right
+ * away and retries the item itself, and the API then reports stopped /
+ * 'interrupted' with autoInterruptedAt null (ninja-backend#963), so this is
+ * false for it.
+ */
+export function isAutoModeResumePending(data: AutoModeStatusResponse | undefined): boolean {
+  return data?.autoStatus === 'stopped' && data.autoStopReason === 'interrupted' && !!data.autoInterruptedAt;
+}
+
+/**
+ * How often useAutoModeStatus polls, from the latest status: every 5 s while
+ * running (or a Full Auto Mode start is pending); every 15 s while an
+ * interrupted run waits for its automatic resume (isAutoModeResumePending),
+ * since the backend resumes it on its own (ninja-backend#962/#963) and an
+ * open page must notice that without a refresh; otherwise not at all (this
+ * includes a batch item's interrupted run: the batch retries it instead).
+ */
+export function autoModeStatusPollInterval(data: AutoModeStatusResponse | undefined): number | false {
+  if (data?.autoStatus === 'running' || data?.pendingFullAutoMode) return 5000;
+  if (isAutoModeResumePending(data)) return AUTO_MODE_RESUME_POLL_MS;
+  return false;
+}
+
+/**
+ * Start Auto Remediation's error text. A 409 AUTO_MODE_INTERRUPTED_RECENTLY
+ * means a server restart interrupted the previous run moments ago and the
+ * backend is about to resume it, so say that instead of a bare conflict.
+ */
+export function autoModeStartErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const body = error.response?.data as
+      | { error?: { code?: string; details?: { retryAfterSec?: number } } }
+      | undefined;
+    if (error.response?.status === 409 && body?.error?.code === 'AUTO_MODE_INTERRUPTED_RECENTLY') {
+      const wait = body.error.details?.retryAfterSec;
+      return 'The previous run was interrupted by a server restart and will resume automatically'
+        + (typeof wait === 'number' && wait > 0 ? ` in about ${Math.ceil(wait)} s` : ' shortly')
+        + '. There is no need to start it again.';
+    }
+  }
+  return getErrorMessage(error);
 }
 
 export interface AutoModeRound {
@@ -116,6 +167,29 @@ export interface AutoModeRound {
    * the reaudit event predates this field. */
   resolvedByCode?: Record<string, number> | null;
   regressionsByCode?: Record<string, number> | null;
+  /**
+   * Split of regressions/regressionsByCode above into issues that reappeared
+   * from an earlier round of THIS run (trueRegressionCount/
+   * trueRegressionsByCode) vs. new problems exposed once earlier fixes
+   * landed (newlyRevealedCount/newlyRevealedByCode) -- see
+   * RemediationHistoryEvent's own doc comment. Null/undefined on a round
+   * recorded before this split existed; callers should treat that as "no
+   * split data available" rather than guessing, same convention as
+   * resolvedByCode/regressionsByCode above.
+   */
+  trueRegressionCount?: number | null;
+  newlyRevealedCount?: number | null;
+  trueRegressionsByCode?: Record<string, number> | null;
+  newlyRevealedByCode?: Record<string, number> | null;
+  /** This round's own page-level regression detail -- see RegressionDetails'
+   * own doc comment. Only ever populated on the reaudit event that closed
+   * this specific round, so (unlike regressionsByCode and friends above)
+   * there is no multi-round sum to take here: RegressionsDrilldown shows
+   * each round's own regressionDetailsJson under that round's own heading
+   * instead of merging rounds together. Null/undefined on a round recorded
+   * before the backend shipped this field, or whose own reaudit event
+   * didn't carry it. */
+  regressionDetailsJson?: RegressionDetails | null;
 }
 
 /**
@@ -177,6 +251,11 @@ export function useAutoModeRoundHistory(
             durationMs: msBetween(startedAt, event.completedAt),
             resolvedByCode: event.resolvedByCode ?? null,
             regressionsByCode: event.regressionsByCode ?? null,
+            trueRegressionCount: event.trueRegressionCount ?? null,
+            newlyRevealedCount: event.newlyRevealedCount ?? null,
+            trueRegressionsByCode: event.trueRegressionsByCode ?? null,
+            newlyRevealedByCode: event.newlyRevealedByCode ?? null,
+            regressionDetailsJson: event.regressionDetailsJson ?? null,
           });
           pendingApply = undefined;
         }
@@ -232,6 +311,20 @@ export function useUpdateJobSettings(jobId: string | undefined) {
     mutationFn: (updates: UpdateJobSettingsBody) => pdfAutoModeService.updateJobSettings(jobId!, updates),
     onSuccess: (updated) => {
       if (jobId) queryClient.setQueryData(JOB_SETTINGS_KEY(jobId), updated);
+    },
+  });
+}
+
+/** PATCH /settings/epub; merges the two EPUB fields into the cached job settings. */
+export function useUpdateJobEpubSettings(jobId: string | undefined) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (updates: UpdateJobEpubSettingsBody) => pdfAutoModeService.updateJobEpubSettings(jobId!, updates),
+    onSuccess: (updated) => {
+      if (!jobId) return;
+      queryClient.setQueryData<JobSettingsResponse>(JOB_SETTINGS_KEY(jobId), (prev) =>
+        prev ? { ...prev, ...updated } : prev,
+      );
     },
   });
 }

@@ -21,6 +21,7 @@ import { AutoModeRoundHistory } from '@/components/pdf/AutoModeRoundHistory';
 import { useLiveTick } from '@/hooks/useLiveTick';
 import { formatDuration } from '@/utils/duration';
 import type { AutoModeRound } from '@/hooks/useAutoMode';
+import { isAutoModeResumePending } from '@/hooks/useAutoMode';
 import type { ApplyProgressState } from '@/hooks/useApplyProgress';
 import type { CurrentRoundPhase } from '@/utils/autoModeRoundPhase';
 import type { AutoColorContrastMode, AutoModeStopReason } from '@/types/comparisonStudy.types';
@@ -38,7 +39,16 @@ interface AutoModeStatusCardProps {
   applyProgress?: ApplyProgressState;
   /** Current round's sub-phase + start anchor, from deriveCurrentRoundPhase — same "derived by the page" split as the rest of this card's data. */
   currentPhase?: CurrentRoundPhase | null;
+  /**
+   * The card is shown for a batch item. An interrupted batch run is never
+   * resumed automatically (the batch retries the item), so it gets the batch
+   * wording even in the moment before the backend has cancelled the resume.
+   */
+  batchItem?: boolean;
 }
+
+/** An interrupted run the batch will retry instead of the automatic resume. */
+export const BATCH_INTERRUPTED_TITLE = 'Interrupted — the batch will retry it.';
 
 const STOP_REASON_CONFIG: Record<NonNullable<AutoModeStopReason>, { variant: 'success' | 'warning' | 'error'; title: string }> = {
   converged: { variant: 'success', title: 'Auto remediation complete — no more AI-actionable fixes remain.' },
@@ -47,7 +57,31 @@ const STOP_REASON_CONFIG: Record<NonNullable<AutoModeStopReason>, { variant: 'su
   stalled: { variant: 'warning', title: 'Stopped: no further progress was being made.' },
   manual_stop: { variant: 'error', title: 'Stopped by the operator.' },
   error: { variant: 'error', title: 'Stopped due to an error in the auto-remediation loop.' },
+  // Rendered by its own branch below (resume pending); kept here so the map stays exhaustive.
+  interrupted: { variant: 'warning', title: 'Interrupted by a server restart — resuming automatically.' },
+  interrupted_too_often: {
+    variant: 'warning',
+    title: 'Stopped: the run was interrupted by server restarts too many times. Start it again when ready.',
+  },
 };
+
+/** Plain words for the step a server restart interrupted (ninja-backend#962). */
+const INTERRUPTED_STAGE_LABELS: Record<string, string> = {
+  before_round: 'between rounds',
+  ai_analysis: 'during AI analysis',
+  before_apply: 'before applying fixes',
+  apply_fixes: 'while applying fixes',
+  after_save: 'after saving fixes',
+  reaudit: 'during the re-audit',
+};
+
+function interruptedDetail(status: AutoModeStatusResponse): string | null {
+  const stage = status.autoInterruptedStage ? INTERRUPTED_STAGE_LABELS[status.autoInterruptedStage] : undefined;
+  const at = status.autoInterruptedAt ? new Date(status.autoInterruptedAt) : null;
+  const time = at && !Number.isNaN(at.getTime()) ? at.toLocaleTimeString() : null;
+  if (!stage && !time) return null;
+  return `Interrupted${stage ? ` ${stage}` : ''}${time ? ` at ${time}` : ''}.`;
+}
 
 const CONTRAST_MODE_LABELS: Record<NonNullable<AutoColorContrastMode>, string> = {
   'guidance-only': 'guidance only',
@@ -82,7 +116,7 @@ function effectiveSettingsSummary(status: AutoModeStatusResponse): string {
   return `Full Auto Mode: ${onOffLabel(status.fullAutoModeEffective)} · Auto-escalate on stall: ${onOffLabel(status.autoEscalateOnStallEffective)}${escalatedSuffix} · contrast: ${contrastModeLabel(status.autoColorContrastMode)}`;
 }
 
-export function AutoModeStatusCard({ status, onStop, isStopping, stopError, stopSucceeded, rounds, applyProgress, currentPhase }: AutoModeStatusCardProps) {
+export function AutoModeStatusCard({ status, onStop, isStopping, stopError, stopSucceeded, rounds, applyProgress, currentPhase, batchItem = false }: AutoModeStatusCardProps) {
   // Ticks every second only while there's a live phase anchor to display —
   // the 'stopped' branch below never reaches this, so no interval leaks
   // past the run's own lifetime.
@@ -91,6 +125,47 @@ export function AutoModeStatusCard({ status, onStop, isStopping, stopError, stop
   // Nothing to show before the first run ever starts — the header's Start
   // Auto Remediation button is the entry point, not this card.
   if (status.autoStatus === null) return null;
+
+  // A server restart stopped the run at a safe point.
+  //  - Batch item (batchItem, or the backend already cancelled the resume, so
+  //    autoInterruptedAt is null): the batch retries the item itself; no
+  //    resume, no polling, no cancel button.
+  //  - Otherwise the backend resumes it on its own about 2 minutes later, and
+  //    useAutoModeStatus keeps polling so this flips to the running card
+  //    below without a refresh. Stop here cancels the pending resume (the
+  //    backend records it as manual_stop).
+  if (status.autoStatus === 'stopped' && status.autoStopReason === 'interrupted') {
+    const detail = interruptedDetail(status);
+    if (batchItem || !isAutoModeResumePending(status)) {
+      return (
+        <div className="mx-6 mt-4">
+          <Alert variant="warning" title={BATCH_INTERRUPTED_TITLE}>
+            {detail && <>{detail} </>}
+            Progress so far: {status.autoRoundsCompleted} of {status.autoMaxRounds} rounds, ${status.autoCostSpentUsd.toFixed(2)} of ${status.autoCostLimitUsd.toFixed(2)} spent.
+          </Alert>
+          <AutoModeRoundHistory rounds={rounds} />
+        </div>
+      );
+    }
+    return (
+      <div className="mx-6 mt-4">
+        <Alert variant="warning" title={STOP_REASON_CONFIG.interrupted.title}>
+          {detail && <>{detail} </>}
+          Progress so far is kept: {status.autoRoundsCompleted} of {status.autoMaxRounds} rounds, ${status.autoCostSpentUsd.toFixed(2)} of ${status.autoCostLimitUsd.toFixed(2)} spent.
+          <div className="mt-2">
+            <Button size="sm" variant="outline" onClick={onStop} disabled={isStopping}>
+              <StopCircle className="h-3.5 w-3.5 mr-1" />
+              {isStopping ? 'Cancelling…' : 'Cancel automatic resume'}
+            </Button>
+          </div>
+          {stopError != null && (
+            <p className="text-xs text-red-600 mt-2">{getErrorMessage(stopError)}</p>
+          )}
+        </Alert>
+        <AutoModeRoundHistory rounds={rounds} />
+      </div>
+    );
+  }
 
   if (status.autoStatus === 'stopped') {
     const config = status.autoStopReason ? STOP_REASON_CONFIG[status.autoStopReason] : null;

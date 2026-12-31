@@ -25,7 +25,7 @@ describe('corpus-status.service', () => {
         {
           serialNumber: 1,
           documentId: 'doc-1',
-          filename: 'Aulakh.pdf',
+          filename: 'X10.pdf',
           pageCount: 295,
           pagesAnnotated: 295,
           status: 'COMPLETED',

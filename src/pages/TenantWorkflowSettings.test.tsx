@@ -64,7 +64,7 @@ function mockAxes4Config(overrides?: Partial<Axes4Config>): Axes4Config {
 }
 
 function mockAiRemediationConfig(overrides?: Partial<AiRemediationConfig>): AiRemediationConfig {
-  return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, ...overrides };
+  return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', linkAutoUri: false, linkAutoPlacement: false, fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true, ...overrides };
 }
 
 function mockComplianceConfig(overrides?: Partial<ComplianceConfig>): ComplianceConfig {
@@ -219,12 +219,19 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     await waitFor(() => {
       expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith({
         altTextMode: 'guidance-only',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'apply-to-pdf',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'apply-to-pdf',
+        linkAutoUri: false,
+        linkAutoPlacement: false,
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: false,
         fullQCDefault: false,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
+        epubCertifyingOrganisation: null,
+        epubCertifierCredential: null,
       });
     });
   });
@@ -238,6 +245,107 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     expect(saveButton).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText('Link text'), { target: { value: 'disabled' } });
+    expect(saveButton).not.toBeDisabled();
+  });
+
+  it.each([
+    ['Auto-detect web addresses as links', 'linkAutoUri', false],
+    ['Auto-place link annotations', 'linkAutoPlacement', false],
+  ] as const)('is read-only (disabled) for a non-admin, reflecting the loaded "%s" default', async (name, field, loaded) => {
+    setCurrentUser({ role: 'OPERATOR' });
+    mockService.getAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ [field]: !loaded }));
+
+    render(<TenantWorkflowSettings />);
+
+    const checkbox = await screen.findByRole('checkbox', { name }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(!loaded);
+    expect(checkbox).toBeDisabled();
+  });
+
+  it('is editable for an ADMIN, and saves both link toggles together with the other AI remediation fields', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    mockService.updateAiRemediationConfig.mockResolvedValue(
+      mockAiRemediationConfig({ linkAutoUri: true, linkAutoPlacement: true }),
+    );
+
+    render(<TenantWorkflowSettings />);
+
+    const autoUri = await screen.findByRole('checkbox', { name: 'Auto-detect web addresses as links' }) as HTMLInputElement;
+    const autoPlacement = screen.getByRole('checkbox', { name: 'Auto-place link annotations' }) as HTMLInputElement;
+    expect(autoUri.checked).toBe(false);
+    expect(autoPlacement.checked).toBe(false);
+
+    fireEvent.click(autoUri);
+    fireEvent.click(autoPlacement);
+    fireEvent.click(screen.getByRole('button', { name: /Save PDF AI Remediation Settings/ }));
+
+    await waitFor(() => {
+      expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith(expect.objectContaining({
+        linkAutoUri: true,
+        linkAutoPlacement: true,
+      }));
+    });
+  });
+
+  it('shows the four auto-apply thresholds, with Off as the default for a backend that sends none', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+
+    render(<TenantWorkflowSettings />);
+
+    const select = await screen.findByLabelText('Auto-apply AI alt text') as HTMLSelectElement;
+    expect(select.value).toBe('OFF');
+    expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
+      ['OFF', 'Off — apply all drafts not held for another reason'],
+      ['HIGH', 'High only — 90% confidence or more'],
+      ['HIGH_MEDIUM', 'High and medium — 70% confidence or more'],
+      ['NEVER', 'Never — hold every AI draft for review'],
+    ]);
+  });
+
+  it('is read-only (disabled) for a non-admin, reflecting the loaded auto-apply threshold', async () => {
+    setCurrentUser({ role: 'OPERATOR' });
+    mockService.getAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ altTextAutoApplyThreshold: 'HIGH_MEDIUM' }));
+
+    render(<TenantWorkflowSettings />);
+
+    const select = await screen.findByLabelText('Auto-apply AI alt text') as HTMLSelectElement;
+    expect(select.value).toBe('HIGH_MEDIUM');
+    expect(select).toBeDisabled();
+  });
+
+  it('enables Save when only the auto-apply threshold changes, and saves it with the other fields', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    mockService.updateAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ altTextAutoApplyThreshold: 'NEVER' }));
+
+    render(<TenantWorkflowSettings />);
+
+    const saveButton = await screen.findByRole('button', { name: /Save PDF AI Remediation Settings/ });
+    expect(saveButton).toBeDisabled();
+
+    const select = screen.getByLabelText('Auto-apply AI alt text') as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'NEVER' } });
+    expect(saveButton).not.toBeDisabled();
+    fireEvent.click(saveButton);
+
+    await waitFor(() => {
+      expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith(expect.objectContaining({
+        altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'NEVER',
+      }));
+    });
+    await waitFor(() => expect(saveButton).toBeDisabled());
+    expect(select.value).toBe('NEVER');
+  });
+
+  it('enables the Save button when only a link toggle differs from the saved value', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+
+    render(<TenantWorkflowSettings />);
+
+    const saveButton = await screen.findByRole('button', { name: /Save PDF AI Remediation Settings/ });
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Auto-place link annotations' }));
     expect(saveButton).not.toBeDisabled();
   });
 
@@ -285,12 +393,19 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     await waitFor(() => {
       expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith({
         altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
+        linkAutoUri: false,
+        linkAutoPlacement: false,
         fullAutoModeDefault: true,
         autoEscalateOnStallDefault: false,
         fullQCDefault: false,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
+        epubCertifyingOrganisation: null,
+        epubCertifierCredential: null,
       });
     });
   });
@@ -333,12 +448,19 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     await waitFor(() => {
       expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith({
         altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
+        linkAutoUri: false,
+        linkAutoPlacement: false,
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: true,
         fullQCDefault: false,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
+        epubCertifyingOrganisation: null,
+        epubCertifierCredential: null,
       });
     });
   });
@@ -381,12 +503,19 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     await waitFor(() => {
       expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith({
         altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
+        linkAutoUri: false,
+        linkAutoPlacement: false,
         fullAutoModeDefault: false,
         autoEscalateOnStallDefault: false,
         fullQCDefault: true,
+        epubFromPdfDefault: false,
+        epubTlReleaseRequired: true,
+        epubCertifyingOrganisation: null,
+        epubCertifierCredential: null,
       });
     });
   });
@@ -400,6 +529,57 @@ describe('TenantWorkflowSettings — PDF AI Remediation tenant defaults', () => 
     expect(saveButton).toBeDisabled();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Full QC' }));
+    expect(saveButton).not.toBeDisabled();
+  });
+  it.each([
+    ['Also produce accessible EPUB', 'epubFromPdfDefault', false],
+    ['Team Leader release required for EPUBs', 'epubTlReleaseRequired', true],
+  ] as const)('is read-only (disabled) for a non-admin, reflecting the loaded "%s" default', async (name, field, loaded) => {
+    setCurrentUser({ role: 'OPERATOR' });
+    mockService.getAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ [field]: !loaded }));
+
+    render(<TenantWorkflowSettings />);
+
+    const checkbox = await screen.findByRole('checkbox', { name }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(!loaded);
+    expect(checkbox).toBeDisabled();
+  });
+
+  it('is editable for an ADMIN, and saves both EPUB defaults together with the other AI remediation fields', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    mockService.updateAiRemediationConfig.mockResolvedValue(
+      mockAiRemediationConfig({ epubFromPdfDefault: true, epubTlReleaseRequired: false }),
+    );
+
+    render(<TenantWorkflowSettings />);
+
+    const produce = await screen.findByRole('checkbox', { name: 'Also produce accessible EPUB' }) as HTMLInputElement;
+    const release = screen.getByRole('checkbox', { name: 'Team Leader release required for EPUBs' }) as HTMLInputElement;
+    expect(produce.checked).toBe(false);
+    expect(release.checked).toBe(true);
+
+    fireEvent.click(produce);
+    fireEvent.click(release);
+    fireEvent.click(screen.getByRole('button', { name: /Save PDF AI Remediation Settings/ }));
+
+    await waitFor(() => {
+      expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith(expect.objectContaining({
+        fullQCDefault: false,
+        epubFromPdfDefault: true,
+        epubTlReleaseRequired: false,
+      }));
+    });
+  });
+
+  it('enables the Save button when only an EPUB default differs from the saved value', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+
+    render(<TenantWorkflowSettings />);
+
+    const saveButton = await screen.findByRole('button', { name: /Save PDF AI Remediation Settings/ });
+    expect(saveButton).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Team Leader release required for EPUBs' }));
     expect(saveButton).not.toBeDisabled();
   });
 });
@@ -499,5 +679,55 @@ describe('TenantWorkflowSettings — Compliance ACR-required toggle', () => {
     });
     // Still rendered, not crashed — the checkbox reflects the unsaved attempt.
     expect(screen.getByRole('checkbox', { name: /Require ACR for Compliance/ })).toBeInTheDocument();
+  });
+});
+
+describe('TenantWorkflowSettings — EPUB certifying organisation', () => {
+  beforeEach(() => {
+    mockService.getWorkflowConfig.mockReset().mockResolvedValue(mockWorkflowConfig());
+    mockService.getReportsConfig.mockReset().mockResolvedValue(mockReportsConfig());
+    mockService.getAxes4Config.mockReset().mockResolvedValue(mockAxes4Config());
+    mockService.getAiRemediationConfig.mockReset().mockResolvedValue(mockAiRemediationConfig({ epubCertifyingOrganisation: 'Example Certifiers Ltd' }));
+    mockService.updateAiRemediationConfig.mockReset();
+    mockService.getComplianceConfig.mockReset().mockResolvedValue(mockComplianceConfig());
+  });
+
+  it('shows the saved organisation read-only to a non-admin', async () => {
+    setCurrentUser({ role: 'OPERATOR' });
+    render(<TenantWorkflowSettings />);
+    const field = await screen.findByLabelText('Certifying organisation');
+    await waitFor(() => expect(field).toHaveValue('Example Certifiers Ltd'));
+    expect(field).toBeDisabled();
+    expect(screen.getByLabelText('Certifier credential (optional)')).toBeDisabled();
+  });
+
+  it('lets an ADMIN set both, saving them trimmed, and a blank credential as unset', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    mockService.updateAiRemediationConfig.mockResolvedValue(mockAiRemediationConfig({ epubCertifyingOrganisation: 'New Org Ltd' }));
+    render(<TenantWorkflowSettings />);
+
+    const org = await screen.findByLabelText('Certifying organisation');
+    await waitFor(() => expect(org).toHaveValue('Example Certifiers Ltd'));
+    fireEvent.change(org, { target: { value: '  New Org Ltd  ' } });
+    fireEvent.change(screen.getByLabelText('Certifier credential (optional)'), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: /Save PDF AI Remediation Settings/ }));
+
+    await waitFor(() => {
+      expect(mockService.updateAiRemediationConfig).toHaveBeenCalledWith(expect.objectContaining({
+        epubCertifyingOrganisation: 'New Org Ltd',
+        epubCertifierCredential: null,
+      }));
+    });
+  });
+
+  it('enables Save when only the organisation changed', async () => {
+    setCurrentUser({ role: 'ADMIN' });
+    render(<TenantWorkflowSettings />);
+    const org = await screen.findByLabelText('Certifying organisation');
+    await waitFor(() => expect(org).toHaveValue('Example Certifiers Ltd'));
+    const save = screen.getByRole('button', { name: /Save PDF AI Remediation Settings/ });
+    expect(save).toBeDisabled();
+    fireEvent.change(org, { target: { value: 'Another Org' } });
+    expect(save).toBeEnabled();
   });
 });

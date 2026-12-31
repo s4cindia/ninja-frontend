@@ -17,9 +17,12 @@ import {
   IssuesTable,
   JobActions,
   RawDataToggle,
-  JobDetailSkeleton
+  JobDetailSkeleton,
+  CopyJobIdButton
 } from '@/components/jobs';
 import { parseJobOutput, extractDownloadUrl } from '@/types/job-output.types';
+import { epubScoreCompleteness } from '@/utils/epubScoreCompleteness';
+import { ScoreIncompleteNote } from '@/components/epub/ScoreIncompleteNote';
 import {
   AlertCircle,
   ArrowLeft,
@@ -138,7 +141,13 @@ export function JobDetails() {
       ]} />
 
       <div className="flex items-center justify-between mb-6" data-testid="job-detail-header">
-        <h1 className="text-2xl font-bold text-gray-900">{fileName}</h1>
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">{fileName}</h1>
+          <div className="flex items-center gap-1.5 mt-1" data-testid="job-id">
+            <span className="text-xs font-mono text-gray-500">Job ID: {job.id}</span>
+            <CopyJobIdButton jobId={job.id} />
+          </div>
+        </div>
         <div className="flex gap-2">
           <Link to={backPath}>
             <Button variant="outline" data-testid="back-button">
@@ -279,11 +288,14 @@ export function JobDetails() {
 
               <div className="space-y-6" data-testid="job-results">
                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                  <div className="lg:col-span-1 flex justify-center">
+                  <div className="lg:col-span-1 flex flex-col items-center gap-2">
                     <ComplianceScore
                       score={parsedOutput.score}
                       isAccessible={parsedOutput.isAccessible}
                     />
+                    {job?.type === 'EPUB_ACCESSIBILITY' && (
+                      <ScoreIncompleteNote completeness={epubScoreCompleteness(job.output)} className="text-center" />
+                    )}
                   </div>
 
                   <div className="lg:col-span-2">

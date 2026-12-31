@@ -101,6 +101,22 @@ describe('AutoModeRoundHistory', () => {
     expect(dashes.length).toBeGreaterThan(0);
   });
 
+  it('regression (D-21): does not use gray-400 for the regressions dash or the unchanged trend arrow -- ~2.5:1 on white, well under the 4.5:1 WCAG AA minimum for text', () => {
+    render(
+      <AutoModeRoundHistory
+        rounds={[
+          round({ round: 1, applied: 5, resolved: 3, remaining: 20, regressions: 0, durationMs: 60_000 }),
+          round({ round: 2, applied: 4, resolved: 2, remaining: 20, regressions: 3, durationMs: 60_000 }),
+        ]}
+      />
+    );
+
+    // Only the round-1 regressions cell is a dash here (applied/resolved/
+    // duration are all non-null, round 2's regressions is a badge not a dash).
+    expect(screen.getByText('—')).not.toHaveClass('text-gray-400');
+    expect(screen.getByLabelText('unchanged from previous round')).not.toHaveClass('text-gray-400');
+  });
+
   it('renders "—" for null applied/resolved/remaining values instead of blank cells', () => {
     render(<AutoModeRoundHistory rounds={[round({ round: 1 })]} />);
 
@@ -252,6 +268,74 @@ describe('AutoModeRoundHistory', () => {
 
     expect(screen.queryByText('Resolved:')).not.toBeInTheDocument();
     expect(screen.queryByText('Regressions:')).not.toBeInTheDocument();
+  });
+
+  describe('regression/newly-revealed split (ninja-backend #1056)', () => {
+    it('shows the true-regression count plus a "(+N newly found)" suffix in the table cell when split data is present', () => {
+      render(
+        <AutoModeRoundHistory
+          rounds={[
+            round({ round: 1, regressions: 527, trueRegressionCount: 0, newlyRevealedCount: 527 }),
+          ]}
+        />
+      );
+
+      expect(screen.getByText('0')).toBeInTheDocument();
+      expect(screen.getByText('(+527 newly found)')).toBeInTheDocument();
+    });
+
+    it('shows a warning badge for true regressions alongside the newly-found suffix when both are non-zero', () => {
+      render(
+        <AutoModeRoundHistory
+          rounds={[
+            round({ round: 1, regressions: 15, trueRegressionCount: 5, newlyRevealedCount: 10 }),
+          ]}
+        />
+      );
+
+      expect(screen.getByText('5')).toBeInTheDocument();
+      expect(screen.getByText('(+10 newly found)')).toBeInTheDocument();
+    });
+
+    it('shows "Newly found" and "Reappeared" chips (not "Regressions") when a round is expanded with split by-code data', () => {
+      render(
+        <AutoModeRoundHistory
+          rounds={[
+            round({
+              round: 1,
+              trueRegressionCount: 5,
+              newlyRevealedCount: 10,
+              newlyRevealedByCode: { 'SYNTH-TABLE-MISSING-SUMMARY': 10 },
+              trueRegressionsByCode: { 'SYNTH-LINK-NO-TEXT': 5 },
+            }),
+          ]}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /1/ }));
+
+      expect(screen.getByText('Newly found:')).toBeInTheDocument();
+      expect(screen.getByText('SYNTH-TABLE-MISSING-SUMMARY ×10')).toBeInTheDocument();
+      expect(screen.getByText('Reappeared:')).toBeInTheDocument();
+      expect(screen.getByText('SYNTH-LINK-NO-TEXT ×5')).toBeInTheDocument();
+      expect(screen.queryByText('Regressions:')).not.toBeInTheDocument();
+    });
+
+    it('still shows the old "Regressions" chip label for a round with no split data', () => {
+      render(
+        <AutoModeRoundHistory
+          rounds={[
+            round({ round: 1, regressionsByCode: { 'SYNTH-LINK-NO-TEXT': 3 } }),
+          ]}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /1/ }));
+
+      expect(screen.getByText('Regressions:')).toBeInTheDocument();
+      expect(screen.queryByText('Newly found:')).not.toBeInTheDocument();
+      expect(screen.queryByText('Reappeared:')).not.toBeInTheDocument();
+    });
   });
 
   it('regression: an invalid/corrupted stored value falls back to table view instead of crashing', () => {

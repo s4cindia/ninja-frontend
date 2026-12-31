@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { Button } from '../components/ui/Button';
-import { tenantConfigService, WorkflowConfig, ExplanationSource, Axes4Config, AiRemediationConfig, ComplianceConfig } from '../services/tenant-config.service';
+import { tenantConfigService, WorkflowConfig, ExplanationSource, Axes4Config, AiRemediationConfig, AltTextAutoApplyThreshold, ComplianceConfig } from '../services/tenant-config.service';
 import { Loader2, Save, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth.store';
 
@@ -40,12 +40,21 @@ export const TenantWorkflowSettings: React.FC = () => {
   // checkboxes, Auto Remediation's own popover) on PdfAuditResultsPage.
   const [aiRemediationConfig, setAiRemediationConfig] = useState<AiRemediationConfig | null>(null);
   const [altTextMode, setAltTextMode] = useState<AiRemediationConfig['altTextMode']>('apply-to-pdf');
+  const [altTextAutoApplyThreshold, setAltTextAutoApplyThreshold] = useState<AltTextAutoApplyThreshold>('OFF');
   const [colorContrastMode, setColorContrastMode] = useState<AiRemediationConfig['colorContrastMode']>('guidance-only');
   const [linkTextMode, setLinkTextMode] = useState<AiRemediationConfig['linkTextMode']>('guidance-only');
   const [bookmarkMode, setBookmarkMode] = useState<AiRemediationConfig['bookmarkMode']>('guidance-only');
+  const [linkAutoUri, setLinkAutoUri] = useState(false);
+  const [linkAutoPlacement, setLinkAutoPlacement] = useState(false);
   const [fullAutoModeDefault, setFullAutoModeDefault] = useState(false);
   const [autoEscalateOnStallDefault, setAutoEscalateOnStallDefault] = useState(false);
   const [fullQCDefault, setFullQCDefault] = useState(false);
+  const [epubFromPdfDefault, setEpubFromPdfDefault] = useState(false);
+  const [epubTlReleaseRequired, setEpubTlReleaseRequired] = useState(true);
+  // Tenant data written into every released EPUB (a11y:certifiedBy, optional
+  // a11y:certifierCredential); no default, release is blocked until set.
+  const [epubCertifyingOrganisation, setEpubCertifyingOrganisation] = useState('');
+  const [epubCertifierCredential, setEpubCertifierCredential] = useState('');
   const [savingAiRemediation, setSavingAiRemediation] = useState(false);
 
   // Form state — compliance tenant toggle. Readable by everyone, but only
@@ -90,12 +99,19 @@ export const TenantWorkflowSettings: React.FC = () => {
       setAxes4Enabled(currentAxes4Config.enabled);
       setAiRemediationConfig(currentAiRemediationConfig);
       setAltTextMode(currentAiRemediationConfig.altTextMode);
+      setAltTextAutoApplyThreshold(currentAiRemediationConfig.altTextAutoApplyThreshold ?? 'OFF');
       setColorContrastMode(currentAiRemediationConfig.colorContrastMode);
       setLinkTextMode(currentAiRemediationConfig.linkTextMode);
       setBookmarkMode(currentAiRemediationConfig.bookmarkMode);
+      setLinkAutoUri(currentAiRemediationConfig.linkAutoUri ?? false);
+      setLinkAutoPlacement(currentAiRemediationConfig.linkAutoPlacement ?? false);
       setFullAutoModeDefault(currentAiRemediationConfig.fullAutoModeDefault);
       setAutoEscalateOnStallDefault(currentAiRemediationConfig.autoEscalateOnStallDefault);
       setFullQCDefault(currentAiRemediationConfig.fullQCDefault);
+      setEpubFromPdfDefault(currentAiRemediationConfig.epubFromPdfDefault ?? false);
+      setEpubTlReleaseRequired(currentAiRemediationConfig.epubTlReleaseRequired ?? true);
+      setEpubCertifyingOrganisation(currentAiRemediationConfig.epubCertifyingOrganisation ?? '');
+      setEpubCertifierCredential(currentAiRemediationConfig.epubCertifierCredential ?? '');
       setComplianceConfig(currentComplianceConfig);
       setAcrRequired(currentComplianceConfig.acrRequired);
 
@@ -217,15 +233,22 @@ export const TenantWorkflowSettings: React.FC = () => {
   const handleSaveAiRemediationConfig = async () => {
     try {
       setSavingAiRemediation(true);
-      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, colorContrastMode, linkTextMode, bookmarkMode, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault });
+      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, altTextAutoApplyThreshold, colorContrastMode, linkTextMode, bookmarkMode, linkAutoUri, linkAutoPlacement, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault, epubFromPdfDefault, epubTlReleaseRequired, epubCertifyingOrganisation: epubCertifyingOrganisation.trim() || null, epubCertifierCredential: epubCertifierCredential.trim() || null });
       setAiRemediationConfig(updated);
       setAltTextMode(updated.altTextMode);
+      setAltTextAutoApplyThreshold(updated.altTextAutoApplyThreshold ?? 'OFF');
       setColorContrastMode(updated.colorContrastMode);
       setLinkTextMode(updated.linkTextMode);
       setBookmarkMode(updated.bookmarkMode);
+      setLinkAutoUri(updated.linkAutoUri ?? false);
+      setLinkAutoPlacement(updated.linkAutoPlacement ?? false);
       setFullAutoModeDefault(updated.fullAutoModeDefault);
       setAutoEscalateOnStallDefault(updated.autoEscalateOnStallDefault);
       setFullQCDefault(updated.fullQCDefault);
+      setEpubFromPdfDefault(updated.epubFromPdfDefault ?? false);
+      setEpubTlReleaseRequired(updated.epubTlReleaseRequired ?? true);
+      setEpubCertifyingOrganisation(updated.epubCertifyingOrganisation ?? '');
+      setEpubCertifierCredential(updated.epubCertifierCredential ?? '');
       toast.success('PDF AI remediation settings saved!', { duration: 3000, icon: '✅' });
     } catch (err: unknown) {
       const errorMessage = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
@@ -736,6 +759,31 @@ export const TenantWorkflowSettings: React.FC = () => {
         </div>
 
         <div>
+          <label htmlFor="altTextAutoApplyThreshold" className="block text-sm font-medium text-gray-700 mb-1">
+            Auto-apply AI alt text
+          </label>
+          <p id="altTextAutoApplyThresholdHelp" className="text-xs text-gray-500 mb-2">
+            Which AI-drafted alt text is written into the PDF without a person checking it first. A draft
+            below the level you choose is held for review as &ldquo;Low confidence&rdquo;. Drafts already
+            held for another reason stay held, and rule-based alt text is not affected. Applies when
+            Alt text is set to Generate AI alt text.
+          </p>
+          <select
+            id="altTextAutoApplyThreshold"
+            aria-describedby="altTextAutoApplyThresholdHelp"
+            value={altTextAutoApplyThreshold}
+            disabled={!isAdmin || savingAiRemediation}
+            onChange={(e) => setAltTextAutoApplyThreshold(e.target.value as AltTextAutoApplyThreshold)}
+            className="w-full max-w-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <option value="OFF">Off — apply all drafts not held for another reason</option>
+            <option value="HIGH">High only — 90% confidence or more</option>
+            <option value="HIGH_MEDIUM">High and medium — 70% confidence or more</option>
+            <option value="NEVER">Never — hold every AI draft for review</option>
+          </select>
+        </div>
+
+        <div>
           <label htmlFor="colorContrastMode" className="block text-sm font-medium text-gray-700 mb-1">
             Color contrast
           </label>
@@ -767,6 +815,46 @@ export const TenantWorkflowSettings: React.FC = () => {
             <option value="disabled">Disabled — skip link text entirely</option>
             <option value="apply-to-pdf">Auto-apply — fix link text automatically</option>
           </select>
+        </div>
+
+        <div className="border-t border-gray-200 pt-5 flex items-center justify-between">
+          <div className="flex-1">
+            <h4 className="text-sm font-medium text-gray-700">Auto-detect web addresses as links</h4>
+            <p className="mt-1 text-xs text-gray-500">
+              Turns printed web addresses into links. Off by default.
+            </p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer ml-4">
+            <input
+              type="checkbox"
+              aria-label="Auto-detect web addresses as links"
+              className="sr-only peer"
+              checked={linkAutoUri}
+              disabled={!isAdmin || savingAiRemediation}
+              onChange={(e) => setLinkAutoUri(e.target.checked)}
+            />
+            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+          </label>
+        </div>
+
+        <div className="border-t border-gray-200 pt-5 flex items-center justify-between">
+          <div className="flex-1">
+            <h4 className="text-sm font-medium text-gray-700">Auto-place link annotations</h4>
+            <p className="mt-1 text-xs text-gray-500">
+              Moves link annotations onto their text. Off by default.
+            </p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer ml-4">
+            <input
+              type="checkbox"
+              aria-label="Auto-place link annotations"
+              className="sr-only peer"
+              checked={linkAutoPlacement}
+              disabled={!isAdmin || savingAiRemediation}
+              onChange={(e) => setLinkAutoPlacement(e.target.checked)}
+            />
+            <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+          </label>
         </div>
 
         <div>
@@ -868,6 +956,94 @@ export const TenantWorkflowSettings: React.FC = () => {
           </div>
         </div>
 
+        <div className="border-t border-gray-200 pt-5">
+          <div className="flex items-center justify-between">
+            <div className="flex-1">
+              <h4 className="text-sm font-medium text-gray-700">Also produce accessible EPUB</h4>
+              <p className="mt-1 text-xs text-gray-500">
+                When on, new PDF jobs also get an accessible EPUB, built from the PDF once it is
+                remediated and certified. The checkbox on the PDF upload page, or the job's
+                Settings menu, overrides this per file. Off by default.
+              </p>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer ml-4">
+              <input
+                type="checkbox"
+                aria-label="Also produce accessible EPUB"
+                className="sr-only peer"
+                checked={epubFromPdfDefault}
+                disabled={!isAdmin || savingAiRemediation}
+                onChange={(e) => setEpubFromPdfDefault(e.target.checked)}
+              />
+              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+            </label>
+          </div>
+        </div>
+
+        <div className="border-t border-gray-200 pt-5">
+          <div className="flex items-center justify-between">
+            <div className="flex-1">
+              <h4 className="text-sm font-medium text-gray-700">Team Leader release required for EPUBs</h4>
+              <p className="mt-1 text-xs text-gray-500">
+                When on, an EPUB built from a certified PDF can't be delivered until a Team Leader
+                releases it, and the releaser must be someone other than the person who certified
+                the PDF. On by default.
+              </p>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer ml-4">
+              <input
+                type="checkbox"
+                aria-label="Team Leader release required for EPUBs"
+                className="sr-only peer"
+                checked={epubTlReleaseRequired}
+                disabled={!isAdmin || savingAiRemediation}
+                onChange={(e) => setEpubTlReleaseRequired(e.target.checked)}
+              />
+              <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary-600 peer-disabled:opacity-50 peer-disabled:cursor-not-allowed"></div>
+            </label>
+          </div>
+        </div>
+
+        <div className="border-t border-gray-200 pt-5 space-y-3">
+          <div>
+            <label htmlFor="epub-certifying-organisation" className="block text-sm font-medium text-gray-700">
+              Certifying organisation
+            </label>
+            <p id="epub-certifying-organisation-help" className="mt-1 text-xs text-gray-500">
+              Written into every released EPUB as its certifier (a11y:certifiedBy). Required: an EPUB
+              can't be released until it is set. Only an admin can change it.
+            </p>
+            <input
+              id="epub-certifying-organisation"
+              type="text"
+              maxLength={200}
+              aria-describedby="epub-certifying-organisation-help"
+              className="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:bg-gray-50 disabled:text-gray-500"
+              value={epubCertifyingOrganisation}
+              disabled={!isAdmin || savingAiRemediation}
+              onChange={(e) => setEpubCertifyingOrganisation(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor="epub-certifier-credential" className="block text-sm font-medium text-gray-700">
+              Certifier credential (optional)
+            </label>
+            <p id="epub-certifier-credential-help" className="mt-1 text-xs text-gray-500">
+              Written as a11y:certifierCredential when set.
+            </p>
+            <input
+              id="epub-certifier-credential"
+              type="text"
+              maxLength={200}
+              aria-describedby="epub-certifier-credential-help"
+              className="mt-2 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-1 focus:ring-primary-500 disabled:bg-gray-50 disabled:text-gray-500"
+              value={epubCertifierCredential}
+              disabled={!isAdmin || savingAiRemediation}
+              onChange={(e) => setEpubCertifierCredential(e.target.value)}
+            />
+          </div>
+        </div>
+
         {isAdmin && (
           <div className="flex justify-end pt-1">
             <Button
@@ -875,12 +1051,19 @@ export const TenantWorkflowSettings: React.FC = () => {
               disabled={
                 savingAiRemediation ||
                 (altTextMode === (aiRemediationConfig?.altTextMode ?? 'apply-to-pdf') &&
+                  altTextAutoApplyThreshold === (aiRemediationConfig?.altTextAutoApplyThreshold ?? 'OFF') &&
                   colorContrastMode === (aiRemediationConfig?.colorContrastMode ?? 'guidance-only') &&
                   linkTextMode === (aiRemediationConfig?.linkTextMode ?? 'guidance-only') &&
                   bookmarkMode === (aiRemediationConfig?.bookmarkMode ?? 'guidance-only') &&
+                  linkAutoUri === (aiRemediationConfig?.linkAutoUri ?? false) &&
+                  linkAutoPlacement === (aiRemediationConfig?.linkAutoPlacement ?? false) &&
                   fullAutoModeDefault === (aiRemediationConfig?.fullAutoModeDefault ?? false) &&
                   autoEscalateOnStallDefault === (aiRemediationConfig?.autoEscalateOnStallDefault ?? false) &&
-                  fullQCDefault === (aiRemediationConfig?.fullQCDefault ?? false))
+                  fullQCDefault === (aiRemediationConfig?.fullQCDefault ?? false) &&
+                  epubFromPdfDefault === (aiRemediationConfig?.epubFromPdfDefault ?? false) &&
+                  epubTlReleaseRequired === (aiRemediationConfig?.epubTlReleaseRequired ?? true) &&
+                  epubCertifyingOrganisation.trim() === (aiRemediationConfig?.epubCertifyingOrganisation ?? '') &&
+                  epubCertifierCredential.trim() === (aiRemediationConfig?.epubCertifierCredential ?? ''))
               }
             >
               {savingAiRemediation ? (

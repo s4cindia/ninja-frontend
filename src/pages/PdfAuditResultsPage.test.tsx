@@ -162,11 +162,12 @@ vi.mock('@/components/pdf/MatterhornSummary', () => ({
 }));
 
 vi.mock('@/components/remediation/IssueCard', () => ({
-  IssueCard: ({ issue, onPageClick, remediationCycleInProgress, aiSuggestion }: {
+  IssueCard: ({ issue, onPageClick, remediationCycleInProgress, aiSuggestion, canReview }: {
     issue: { id: string; message: string; pageNumber?: number };
     onPageClick?: (page: number) => void;
     remediationCycleInProgress?: boolean;
-    aiSuggestion?: { id: string };
+    aiSuggestion?: { id: string; reviewedAt?: string | null; reviewDecision?: string | null; reviewReason?: string | null; reviewedByName?: string | null };
+    canReview?: boolean;
   }) => (
     <div
       data-testid={`issue-card-${issue.id}`}
@@ -177,6 +178,25 @@ vi.mock('@/components/remediation/IssueCard', () => ({
       <button onClick={() => onPageClick && onPageClick(issue.pageNumber!)}>
         Go to Page {issue.pageNumber}
       </button>
+      {/* "Mark reviewed" feature: a minimal stub of the real header
+          trigger/reviewed-state display, just enough to verify this page's
+          canReview wiring -- the real UI/behavior is covered in full by
+          IssueCard.test.tsx, not re-tested here. */}
+      {canReview && !aiSuggestion?.reviewedAt && <button>Mark reviewed</button>}
+      {aiSuggestion?.reviewedAt && (
+        <div>
+          <span>
+            {aiSuggestion.reviewDecision === 'acknowledged'
+              ? 'Acknowledged'
+              : aiSuggestion.reviewDecision === 'resolved'
+              ? 'Resolved'
+              : aiSuggestion.reviewDecision}
+          </span>
+          {aiSuggestion.reviewReason && <p>{aiSuggestion.reviewReason}</p>}
+          <p>{aiSuggestion.reviewedByName}</p>
+          <button>Undo review</button>
+        </div>
+      )}
     </div>
   ),
 }));
@@ -558,7 +578,7 @@ describe('PdfAuditResultsPage', () => {
                 status: 'PROCESSING',
                 type: 'PDF_ACCESSIBILITY',
                 progress: 45,
-                input: { fileName: 'FMHE_PDF.pdf' },
+                input: { fileName: 'X4.pdf' },
                 createdAt: '2024-01-15T10:00:00Z',
                 startedAt: '2024-01-15T10:00:05Z',
               },
@@ -571,7 +591,7 @@ describe('PdfAuditResultsPage', () => {
       renderWithRouter(jobId);
 
       expect(await screen.findByText('Audit in progress...')).toBeInTheDocument();
-      expect(await screen.findByText('FMHE_PDF.pdf')).toBeInTheDocument();
+      expect(await screen.findByText('X4.pdf')).toBeInTheDocument();
       // PdfJobProgressPanel's own "Timing" table header -- confirms the real
       // panel rendered, not just the filename line.
       expect(await screen.findByText('Timing')).toBeInTheDocument();
@@ -681,6 +701,19 @@ describe('PdfAuditResultsPage', () => {
         expect(screen.getByTestId('issue-card-3')).toBeInTheDocument();
         expect(screen.getByTestId('issue-card-4')).toBeInTheDocument();
       });
+    });
+
+    it('regression (D-21): gives the Figures panel toggle an accessible name, not just a title tooltip', async () => {
+      const mockResult = createMockAuditResult();
+      mockApi.get.mockResolvedValueOnce({ data: { data: mockResult } });
+
+      renderWithRouter();
+
+      await waitFor(() => {
+        expect(screen.getByTestId('matterhorn-summary')).toBeInTheDocument();
+      });
+
+      expect(screen.getByRole('button', { name: 'Figure alt-text review' })).toBeInTheDocument();
     });
   });
 
@@ -965,6 +998,32 @@ describe('PdfAuditResultsPage', () => {
         const scoreElement = screen.getByText('45');
         expect(scoreElement).toHaveClass('text-red-600');
       });
+    });
+  });
+
+  describe('Job ID header', () => {
+    it('shows the full job id next to the file name', async () => {
+      const mockResult = createMockAuditResult();
+      mockApi.get.mockResolvedValueOnce({ data: { data: mockResult } });
+
+      renderWithRouter('job-id-test-aaaa-bbbb');
+
+      await waitFor(() => {
+        expect(screen.getByTestId('job-id')).toHaveTextContent('job-id-test-aaaa-bbbb');
+      });
+    });
+
+    it('copies the full job id when the copy button is clicked', async () => {
+      const writeTextMock = vi.fn().mockResolvedValue(undefined);
+      Object.assign(navigator, { clipboard: { writeText: writeTextMock } });
+      const mockResult = createMockAuditResult();
+      mockApi.get.mockResolvedValueOnce({ data: { data: mockResult } });
+
+      renderWithRouter('job-id-test-cccc-dddd');
+
+      await waitFor(() => screen.getByTestId('job-id'));
+      fireEvent.click(screen.getByRole('button', { name: 'Copy job ID' }));
+      await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith('job-id-test-cccc-dddd'));
     });
   });
 
@@ -2182,7 +2241,7 @@ describe('PdfAuditResultsPage', () => {
       } as CategorizedIssue;
     }
 
-    function mockAiSuggestion(issueId: string, applyMode: string, status: string) {
+    function mockAiSuggestion(issueId: string, applyMode: string, status: string, overrides: Record<string, unknown> = {}) {
       return {
         id: `sugg-${issueId}`,
         jobId,
@@ -2197,6 +2256,7 @@ describe('PdfAuditResultsPage', () => {
         status,
         createdAt: '2024-01-15T10:00:00Z',
         updatedAt: '2024-01-15T10:00:00Z',
+        ...overrides,
       };
     }
 
@@ -2392,6 +2452,86 @@ describe('PdfAuditResultsPage', () => {
         expect(visibleIssueIds().sort()).toEqual(['a', 'b', 'c', 'd']);
       });
     });
+
+    it('"Mark reviewed" ("Mark reviewed" feature): a reviewed guidance-only suggestion moves from "Guidance only" into its own "Reviewed" bucket', async () => {
+      const mockResult = createMockAuditResult({ issues: [issueA, issueB, issueC, issueD] });
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: mockResult } });
+        if (url === statusUrl) return Promise.resolve({ data: { data: { status: 'complete', taggerSource: 'adobe' } } });
+        if (url === aiUrl) {
+          return Promise.resolve({
+            data: {
+              data: {
+                suggestions: [
+                  mockAiSuggestion('b', 'apply-to-pdf', 'pending'),
+                  mockAiSuggestion('c', 'guidance-only', 'pending', {
+                    canReview: true,
+                    reviewedAt: '2024-02-01T00:00:00Z',
+                    reviewedByName: 'Jordan Rivera',
+                    reviewDecision: 'acknowledged',
+                    reviewReason: 'Confirmed correct in Acrobat Pro.',
+                  }),
+                  mockAiSuggestion('d', 'apply-to-pdf', 'applied'),
+                ],
+                analyzed: 3,
+                total: 3,
+                status: 'complete',
+              },
+            },
+          });
+        }
+        return Promise.resolve({ data: { data: {} } });
+      });
+      renderWithRouter(jobId);
+      await screen.findByText('test-document.pdf');
+
+      expect(await screen.findByRole('button', { name: 'Guidance only (0)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Reviewed (1)' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Reviewed (1)' }));
+      await waitFor(() => {
+        expect(visibleIssueIds()).toEqual(['c']);
+      });
+
+      // The reviewed card itself shows the decision/reason/reviewer, not the
+      // blue AI Guidance box, and no "Mark reviewed" trigger (already done).
+      const card = screen.getByTestId('issue-card-c');
+      expect(within(card).getByText('Acknowledged')).toBeInTheDocument();
+      expect(within(card).getByText('Confirmed correct in Acrobat Pro.')).toBeInTheDocument();
+      expect(within(card).getByText(/Jordan Rivera/)).toBeInTheDocument();
+      expect(within(card).queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+      expect(within(card).getByRole('button', { name: 'Undo review' })).toBeInTheDocument();
+    });
+
+    it('"Mark reviewed" ("Mark reviewed" feature): shows the trigger for a no-suggestion issue only when its code is in manualOnlyIssueCodes', async () => {
+      const issueE = createMockIssueLike('e', 5, 'structure');
+      const mockResult = createMockAuditResult({ issues: [issueA, issueE] });
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: mockResult } });
+        if (url === statusUrl) return Promise.resolve({ data: { data: { status: 'complete', taggerSource: 'adobe' } } });
+        if (url === aiUrl) {
+          return Promise.resolve({
+            data: {
+              data: {
+                suggestions: [],
+                analyzed: 0,
+                total: 0,
+                status: 'complete',
+                manualOnlyIssueCodes: ['RULE-e'],
+              },
+            },
+          });
+        }
+        return Promise.resolve({ data: { data: {} } });
+      });
+      renderWithRouter(jobId);
+      await screen.findByText('test-document.pdf');
+
+      const cardA = await screen.findByTestId('issue-card-a');
+      const cardE = screen.getByTestId('issue-card-e');
+      expect(within(cardE).getByRole('button', { name: 'Mark reviewed' })).toBeInTheDocument();
+      expect(within(cardA).queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    });
   });
 
   describe('Re-run Audit (current job)', () => {
@@ -2431,6 +2571,230 @@ describe('PdfAuditResultsPage', () => {
 
       expect(auditCallCount).toBe(2);
       expect(screen.queryByText('Upload page')).not.toBeInTheDocument();
+    });
+
+    it('captures the manual reaudit response instead of discarding it, so the regressions drill-down shows its full detail (R02-F01)', async () => {
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: createMockAuditResult() } });
+        if (url === statusUrl) return Promise.resolve({
+          data: {
+            data: {
+              status: 'complete',
+              taggerSource: 'adobe',
+              postRemediationStatus: 'complete',
+              postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 5, remaining: 2, regressions: 1, resolutionRate: 71 },
+            },
+          },
+        });
+        if (url === aiUrl) return Promise.resolve(emptyAiResponse);
+        return Promise.resolve({ data: { data: {} } });
+      });
+      mockApi.post.mockResolvedValue({
+        data: {
+          data: {
+            success: true,
+            jobId,
+            originalAuditId: 'audit-1',
+            reauditId: 'audit-2',
+            fileName: 'file.pdf',
+            comparison: {
+              resolved: [],
+              remaining: [],
+              regressions: [
+                { code: 'PDF-ALT-009', severity: 'serious', message: 'Alt text regressed after this re-audit', page: 3, location: 'page 3' },
+              ],
+            },
+            metrics: {
+              totalOriginal: 10,
+              totalNew: 8,
+              resolvedCount: 5,
+              remainingCount: 2,
+              regressionCount: 1,
+              resolutionRate: 71,
+              criticalResolved: 0,
+              criticalRemaining: 0,
+              severityBreakdown: {
+                critical: { resolved: 0, remaining: 0 },
+                serious: { resolved: 0, remaining: 0 },
+                moderate: { resolved: 0, remaining: 0 },
+                minor: { resolved: 0, remaining: 0 },
+              },
+            },
+          },
+        },
+      });
+
+      renderWithRouter(jobId);
+
+      await screen.findByRole('button', { name: /regressions/ });
+      fireEvent.click(screen.getByRole('button', { name: 'Re-run Audit' }));
+      await waitFor(() => {
+        expect(mockApi.post).toHaveBeenCalledWith(reauditUrl);
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Alt text regressed after this re-audit')).toBeInTheDocument();
+    });
+
+    it('regression: resets the captured manual reaudit detail when navigating to a different job, instead of showing the previous job\'s issues under the new job\'s regressions button (this page instance is reused across job navigations)', async () => {
+      const jobA = jobId;
+      const jobB = 'job-456';
+      const statusResponse = (fileNameNote: string) => ({
+        data: {
+          data: {
+            status: 'complete',
+            taggerSource: 'adobe',
+            postRemediationStatus: 'complete',
+            postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 5, remaining: 2, regressions: 1, resolutionRate: 71, note: fileNameNote },
+          },
+        },
+      });
+
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: createMockAuditResult({ fileName: 'job-a.pdf' }) } });
+        if (url === statusUrl) return Promise.resolve(statusResponse('a'));
+        if (url === aiUrl) return Promise.resolve(emptyAiResponse);
+        if (url === `/pdf/job/${jobB}/audit/result`) return Promise.resolve({ data: { data: createMockAuditResult({ fileName: 'job-b.pdf' }) } });
+        if (url === `/pdf/${jobB}/auto-tag/status`) return Promise.resolve(statusResponse('b'));
+        if (url === `/pdf/${jobB}/ai-analysis`) return Promise.resolve(emptyAiResponse);
+        return Promise.resolve({ data: { data: {} } });
+      });
+      mockApi.post.mockResolvedValue({
+        data: {
+          data: {
+            success: true,
+            jobId: jobA,
+            originalAuditId: 'audit-1',
+            reauditId: 'audit-2',
+            fileName: 'file.pdf',
+            comparison: { resolved: [], remaining: [], regressions: [{ code: 'PDF-JOBA-999', severity: 'serious', message: 'Only job A should ever show this' }] },
+            metrics: {
+              totalOriginal: 10, totalNew: 8, resolvedCount: 5, remainingCount: 2, regressionCount: 1, resolutionRate: 71,
+              criticalResolved: 0, criticalRemaining: 0,
+              severityBreakdown: {
+                critical: { resolved: 0, remaining: 0 }, serious: { resolved: 0, remaining: 0 },
+                moderate: { resolved: 0, remaining: 0 }, minor: { resolved: 0, remaining: 0 },
+              },
+            },
+          },
+        },
+      });
+
+      function Harness() {
+        const navigate = useNavigate();
+        return (
+          <>
+            <button onClick={() => navigate(`/pdf/audit/${jobB}`)}>go-to-job-b</button>
+            <Routes>
+              <Route path="/pdf/audit/:jobId" element={<PdfAuditResultsPage />} />
+            </Routes>
+          </>
+        );
+      }
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/pdf/audit/${jobA}`]}>
+            <Harness />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await screen.findByText('job-a.pdf');
+      fireEvent.click(screen.getByRole('button', { name: 'Re-run Audit' }));
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith(reauditUrl));
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      expect(within(screen.getByRole('dialog')).getByText('Only job A should ever show this')).toBeInTheDocument();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Close' }).pop()!);
+
+      fireEvent.click(screen.getByRole('button', { name: 'go-to-job-b' }));
+      await screen.findByText('job-b.pdf');
+
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      expect(within(screen.getByRole('dialog')).queryByText('Only job A should ever show this')).not.toBeInTheDocument();
+    });
+
+    it('regression: ignores a manual reaudit response that resolves after the operator has already navigated to a different job', async () => {
+      const jobA = jobId;
+      const jobB = 'job-456';
+      const statusResponse = {
+        data: {
+          data: {
+            status: 'complete',
+            taggerSource: 'adobe',
+            postRemediationStatus: 'complete',
+            postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 5, remaining: 2, regressions: 1, resolutionRate: 71 },
+          },
+        },
+      };
+
+      let resolvePost!: (value: unknown) => void;
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: createMockAuditResult({ fileName: 'job-a.pdf' }) } });
+        if (url === statusUrl) return Promise.resolve(statusResponse);
+        if (url === aiUrl) return Promise.resolve(emptyAiResponse);
+        if (url === `/pdf/job/${jobB}/audit/result`) return Promise.resolve({ data: { data: createMockAuditResult({ fileName: 'job-b.pdf' }) } });
+        if (url === `/pdf/${jobB}/auto-tag/status`) return Promise.resolve(statusResponse);
+        if (url === `/pdf/${jobB}/ai-analysis`) return Promise.resolve(emptyAiResponse);
+        return Promise.resolve({ data: { data: {} } });
+      });
+      mockApi.post.mockImplementation(() => new Promise((resolve) => { resolvePost = resolve; }));
+
+      function Harness() {
+        const navigate = useNavigate();
+        return (
+          <>
+            <button onClick={() => navigate(`/pdf/audit/${jobB}`)}>go-to-job-b</button>
+            <Routes>
+              <Route path="/pdf/audit/:jobId" element={<PdfAuditResultsPage />} />
+            </Routes>
+          </>
+        );
+      }
+
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={queryClient}>
+          <MemoryRouter initialEntries={[`/pdf/audit/${jobA}`]}>
+            <Harness />
+          </MemoryRouter>
+        </QueryClientProvider>
+      );
+
+      await screen.findByText('job-a.pdf');
+      fireEvent.click(screen.getByRole('button', { name: 'Re-run Audit' }));
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalledWith(reauditUrl));
+
+      // Navigate away from job A while its own re-audit request is still in flight.
+      fireEvent.click(screen.getByRole('button', { name: 'go-to-job-b' }));
+      await screen.findByText('job-b.pdf');
+
+      // Job A's request now resolves -- too late, the operator is on job B.
+      resolvePost({
+        data: {
+          data: {
+            success: true,
+            jobId: jobA,
+            originalAuditId: 'audit-1',
+            reauditId: 'audit-2',
+            fileName: 'file.pdf',
+            comparison: { resolved: [], remaining: [], regressions: [{ code: 'PDF-STALE-RACE-001', severity: 'serious', message: 'Stale job A response landed after navigating to job B' }] },
+            metrics: {
+              totalOriginal: 10, totalNew: 8, resolvedCount: 5, remainingCount: 2, regressionCount: 1, resolutionRate: 71,
+              criticalResolved: 0, criticalRemaining: 0,
+              severityBreakdown: {
+                critical: { resolved: 0, remaining: 0 }, serious: { resolved: 0, remaining: 0 },
+                moderate: { resolved: 0, remaining: 0 }, minor: { resolved: 0, remaining: 0 },
+              },
+            },
+          },
+        },
+      });
+
+      fireEvent.click(await screen.findByRole('button', { name: /regressions/ }));
+      expect(within(screen.getByRole('dialog')).queryByText('Stale job A response landed after navigating to job B')).not.toBeInTheDocument();
     });
 
     it('shows a disabled "Re-running…" state while the request is in flight, then re-enables', async () => {
@@ -2748,6 +3112,19 @@ describe('PdfAuditResultsPage', () => {
     const aiUrl = `/pdf/${jobId}/ai-analysis`;
     const timeUrl = `/pdf/${jobId}/manual-remediation-time`;
     const emptyAiResponse = { data: { data: { suggestions: [], analyzed: 0, total: 0, status: 'complete' } } };
+
+    // The phase stepper also shows the time elapsed since the job's
+    // createdAt (10:00:00Z), as "Xh Ym" against the real clock. Whenever
+    // that happened to end in e.g. "40m" or "25m", it also matched the
+    // time-log assertions below (/0m/, /25m/, /30m/). Pin the clock (Date
+    // only; setTimeout stays real for findBy/waitFor) so the stepper reads
+    // "7m 0s", which matches none of them.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2024-01-15T10:07:00Z') });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
 
     it('is visible and usable with zero guidance-only items pending (regression: must not be gated on checklist step 4)', async () => {
       const mockResult = createMockAuditResult();
@@ -4097,7 +4474,7 @@ describe('PdfAuditResultsPage', () => {
     });
   });
 
-  // QC brief Theme A (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md):
+  // QC brief Theme A (internal 2026-11-23 QC brief):
   // issue.id is a per-run sequential counter reused by a different finding
   // on the next audit. getSuggestionForIssue only trusts the issueId-based
   // lookup when both sides' fingerprints agree, as a defense-in-depth layer
@@ -4193,6 +4570,91 @@ describe('PdfAuditResultsPage', () => {
 
       const issueCard = await screen.findByTestId('issue-card-1');
       expect(issueCard).toHaveAttribute('data-ai-suggestion-id', 'sugg-pre-migration');
+    });
+  });
+
+  describe('Download remediation history (JSON)', () => {
+    const jobId = 'job-123';
+    const auditUrl = `/pdf/job/${jobId}/audit/result`;
+    const statusUrl = `/pdf/${jobId}/auto-tag/status`;
+    const aiUrl = `/pdf/${jobId}/ai-analysis`;
+
+    function mockCommonGets() {
+      const mockResult = createMockAuditResult({ jobId });
+      mockApi.get.mockImplementation((url: string) => {
+        if (url === auditUrl) return Promise.resolve({ data: { data: mockResult } });
+        if (url === statusUrl) return Promise.resolve({ data: { data: { status: 'complete', taggerSource: 'adobe' } } });
+        if (url === aiUrl) return Promise.resolve({ data: { data: { suggestions: [], analyzed: 0, total: 0, status: 'complete' } } });
+        return Promise.resolve({ data: { data: {} } });
+      });
+    }
+
+    // jsdom's Blob has no .text()/.arrayBuffer() (only slice/size/type), so
+    // the content is captured from the Blob constructor's own arguments
+    // instead of read back off the instance passed to createObjectURL.
+    let capturedContent: string | undefined;
+    let capturedFilename: string | undefined;
+
+    beforeEach(() => {
+      capturedContent = undefined;
+      capturedFilename = undefined;
+      const RealBlob = global.Blob;
+      vi.spyOn(global, 'Blob').mockImplementation(function (parts?: BlobPart[], options?: BlobPropertyBag) {
+        capturedContent = (parts ?? []).join('');
+        return new RealBlob(parts, options);
+      });
+      Object.assign(global, {
+        URL: {
+          ...URL,
+          createObjectURL: vi.fn(() => 'blob:mock'),
+          revokeObjectURL: vi.fn(),
+        },
+      });
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+        capturedFilename = this.download;
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('is a real, accessible button available as soon as the job is loaded', async () => {
+      mockCommonGets();
+      renderWithRouter(jobId);
+
+      expect(await screen.findByRole('button', { name: 'Download remediation history (JSON)' })).toBeEnabled();
+    });
+
+    it(`fetches the remediation history and downloads it as ${jobId}-remediation-history.json`, async () => {
+      mockCommonGets();
+      const mockGetHistory = pdfRemediationService.getRemediationHistory as Mocked<typeof pdfRemediationService>['getRemediationHistory'];
+      const history = [{
+        cycleNumber: 1,
+        events: [{ action: 'reaudit' as const, source: 'auto_loop' as const, status: 'completed' as const, remainingCount: 2, startedAt: '2026-08-30T00:00:00Z' }],
+      }];
+      mockGetHistory.mockResolvedValue(history);
+
+      renderWithRouter(jobId);
+      const button = await screen.findByRole('button', { name: 'Download remediation history (JSON)' });
+      fireEvent.click(button);
+
+      await waitFor(() => expect(capturedFilename).toBe(`${jobId}-remediation-history.json`));
+      expect(capturedContent).toBe(JSON.stringify(history, null, 2));
+    });
+
+    it('does not download anything when the history fetch fails, and the button recovers', async () => {
+      mockCommonGets();
+      const mockGetHistory = pdfRemediationService.getRemediationHistory as Mocked<typeof pdfRemediationService>['getRemediationHistory'];
+      mockGetHistory.mockRejectedValue(new Error('history unavailable'));
+
+      renderWithRouter(jobId);
+      const button = await screen.findByRole('button', { name: 'Download remediation history (JSON)' });
+      fireEvent.click(button);
+
+      await waitFor(() => expect(button).not.toBeDisabled());
+      expect(capturedFilename).toBeUndefined();
+      expect(capturedContent).toBeUndefined();
     });
   });
 });

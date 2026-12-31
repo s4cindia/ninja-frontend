@@ -4,10 +4,29 @@ import { PdfStatsCards, type AutoTagInfo } from './PdfStatsCards';
 import { isMatterhornIssue } from '@/utils/matterhorn';
 import type { PdfAuditResult, PdfAuditIssue } from '@/types/pdf.types';
 import type { AiAnalysis } from '@/components/remediation/IssueCard';
+import type { AutoModeRound } from '@/hooks/useAutoMode';
+import type { RemediationHistoryRun, ReauditComparisonResult } from '@/types/pdf-remediation.types';
 
 const mockAuditResult = { issues: [] } as unknown as PdfAuditResult;
 
-function renderCard(autoTagInfo: AutoTagInfo | null) {
+function round(overrides: Partial<AutoModeRound> & { round: number }): AutoModeRound {
+  return {
+    applied: null,
+    failed: null,
+    resolved: null,
+    remaining: null,
+    regressions: null,
+    resolutionRate: null,
+    completedAt: null,
+    ...overrides,
+  };
+}
+
+function renderCard(
+  autoTagInfo: AutoTagInfo | null,
+  rounds?: AutoModeRound[],
+  opts?: { remediationHistory?: RemediationHistoryRun[]; manualReauditDetail?: ReauditComparisonResult | null },
+) {
   return render(
     <PdfStatsCards
       autoTagInfo={autoTagInfo}
@@ -21,6 +40,9 @@ function renderCard(autoTagInfo: AutoTagInfo | null) {
       onRetryAutoTag={vi.fn()}
       isRetryingAutoTag={false}
       jobId="job-1"
+      rounds={rounds}
+      remediationHistory={opts?.remediationHistory}
+      manualReauditDetail={opts?.manualReauditDetail}
     />
   );
 }
@@ -226,7 +248,7 @@ describe('PdfStatsCards — post-fix validation resolution rate', () => {
     expect(screen.getByText('Validating fixes…')).toBeInTheDocument();
   });
 
-  it('explains "resolved" and "regressions" on click, so an operator does not have to ask what they mean', () => {
+  it('explains "resolved" on click, so an operator does not have to ask what it means', () => {
     renderCard({
       status: 'complete',
       postRemediationStatus: 'complete',
@@ -235,9 +257,107 @@ describe('PdfStatsCards — post-fix validation resolution rate', () => {
 
     fireEvent.click(screen.getByText('50', { selector: 'strong' }));
     expect(screen.getByText(/independently confirmed are now actually fixed/)).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByText('20', { selector: 'strong' }));
-    expect(screen.getByText(/fixed in an earlier round but reappeared/)).toBeInTheDocument();
+  describe('regressions drill-down (R02-F01)', () => {
+    it('still shows the existing tooltip explanation on hover, and opens the drill-down dialog on click instead of toggling it', () => {
+      renderCard({
+        status: 'complete',
+        postRemediationStatus: 'complete',
+        postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 50, remaining: 756, regressions: 20, resolutionRate: 6.44 },
+      });
+
+      const regressionsButton = screen.getByRole('button', { name: /regressions/ });
+      fireEvent.mouseEnter(regressionsButton.parentElement!);
+      expect(screen.getByText(/fixed in an earlier round but reappeared/)).toBeInTheDocument();
+
+      fireEvent.click(regressionsButton);
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText('Regressions')).toBeInTheDocument();
+    });
+
+    it('renders the per-code tallies in the dialog when no richer detail is available for the run', () => {
+      const history: RemediationHistoryRun[] = [{
+        cycleNumber: 1,
+        events: [{
+          action: 'reaudit',
+          source: 'reaudit_current_file',
+          status: 'completed',
+          resolvedCount: 50,
+          remainingCount: 756,
+          regressionCount: 20,
+          resolutionRate: 6.44,
+          startedAt: '2026-08-26T00:00:00.000Z',
+          completedAt: '2026-08-26T00:05:00.000Z',
+          regressionsByCode: { 'PDF-ALT-001': 20 },
+        }],
+      }];
+
+      renderCard(
+        {
+          status: 'complete',
+          postRemediationStatus: 'complete',
+          postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 50, remaining: 756, regressions: 20, resolutionRate: 6.44 },
+        },
+        undefined,
+        { remediationHistory: history },
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /regressions/ }));
+      const dialog = screen.getByRole('dialog');
+      expect(within(dialog).getByText(/page-level detail isn't available/i)).toBeInTheDocument();
+      expect(within(dialog).getByText('PDF-ALT-001 ×20')).toBeInTheDocument();
+    });
+  });
+
+  describe('cumulative across rounds (D-21)', () => {
+    it('sums resolved/regressions across every round instead of showing only the last round', () => {
+      renderCard(
+        {
+          status: 'complete',
+          postRemediationStatus: 'complete',
+          // Last round alone: 30 resolved, 756 remaining, 5 regressions.
+          postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 30, remaining: 756, regressions: 5, resolutionRate: 3.8 },
+        },
+        [
+          round({ round: 1, resolved: 20, remaining: 786, regressions: 3 }),
+          round({ round: 2, resolved: 30, remaining: 756, regressions: 5 }),
+        ]
+      );
+
+      // resolved: 20 + 30 = 50; regressions: 3 + 5 = 8; remaining: last round's 756 (not summed).
+      fireEvent.click(screen.getByText('50', { selector: 'strong' }));
+      expect(screen.getByText('756', { selector: 'strong' })).toBeInTheDocument();
+      expect(screen.getByText('8', { selector: 'strong' })).toBeInTheDocument();
+      // resolutionRate recomputed from the cumulative totals: 50 / (50 + 756) ≈ 6%, not the last round's 3.8%.
+      expect(screen.getByText('Post-fix validation · 6% resolved')).toBeInTheDocument();
+    });
+
+    it('falls back to the single-round snapshot untouched when no round history is passed (e.g. a manual remediation pass)', () => {
+      renderCard({
+        status: 'complete',
+        postRemediationStatus: 'complete',
+        postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 50, remaining: 756, regressions: 20, resolutionRate: 6.44 },
+      });
+
+      expect(screen.getByText('Post-fix validation · 6% resolved')).toBeInTheDocument();
+      expect(screen.getByText('50', { selector: 'strong' })).toBeInTheDocument();
+      expect(screen.getByText('756', { selector: 'strong' })).toBeInTheDocument();
+      expect(screen.getByText('20', { selector: 'strong' })).toBeInTheDocument();
+    });
+
+    it('falls back to the single-round snapshot when rounds is an empty array', () => {
+      renderCard(
+        {
+          status: 'complete',
+          postRemediationStatus: 'complete',
+          postRemediationAudit: { runAt: '2026-08-26T00:00:00.000Z', resolved: 12, remaining: 1092, regressions: 0, resolutionRate: 1.0869565217391304 },
+        },
+        []
+      );
+
+      expect(screen.getByText('Post-fix validation · 1% resolved')).toBeInTheDocument();
+    });
   });
 
   it('explains the Total Issues count as remaining + regressions once post-fix validation has run', () => {
@@ -431,5 +551,61 @@ describe('PdfStatsCards — Matterhorn count vs AI Fixes count consistency', () 
     expect(screen.getByText('Matterhorn (0)')).toBeInTheDocument();
     const matterhornSection = screen.getByText('Matterhorn (0)').parentElement!;
     expect(within(matterhornSection).getByText('AI Fixes')).toBeInTheDocument();
+  });
+});
+
+describe('PdfStatsCards — advisory issues excluded from severity counts (ninja-backend #1054)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('excludes an advisory issue from Total Issues and from the Others count', () => {
+    const scoredIssue = issue({ id: 'issue-scored', ruleId: 'RULE-SCORED-1' });
+    const advisoryIssue = issue({ id: 'issue-advisory', ruleId: 'SYNTH-LINK-NO-TEXT', advisory: true });
+
+    renderCoverageCard({
+      issues: [scoredIssue, advisoryIssue],
+      aiSuggestions: new Map(),
+      matterhornIssueCount: 0,
+    });
+
+    // Total Issues headline -- 1, not 2 (the advisory issue is excluded).
+    const totalLabel = screen.getByText('Total Issues');
+    expect(totalLabel.previousElementSibling).toHaveTextContent('1');
+
+    // Others count also excludes it.
+    expect(screen.getByText('Others (1)')).toBeInTheDocument();
+  });
+
+  it('shows the advisory count under a "Best practice (not scored)" label, and omits it entirely when there are no advisory issues', () => {
+    const advisoryIssue = issue({ id: 'issue-advisory', ruleId: 'SYNTH-LINK-NO-TEXT', advisory: true });
+
+    const { rerender } = renderCoverageCard({
+      issues: [advisoryIssue],
+      aiSuggestions: new Map(),
+      matterhornIssueCount: 0,
+    });
+
+    expect(screen.getByText('Best practice (not scored)')).toBeInTheDocument();
+    const label = screen.getByText('Best practice (not scored)');
+    expect(label.nextElementSibling).toHaveTextContent('1');
+
+    rerender(
+      <PdfStatsCards
+        autoTagInfo={null}
+        auditResult={{ issues: [issue({ id: 'issue-scored', ruleId: 'RULE-SCORED-1' })] } as unknown as PdfAuditResult}
+        aiSuggestions={new Map()}
+        aiStats={null}
+        matterhornIssueCount={0}
+        isAnalyzingAi={false}
+        aiProgress={null}
+        onViewAutoTagReport={vi.fn()}
+        onRetryAutoTag={vi.fn()}
+        isRetryingAutoTag={false}
+        jobId="job-1"
+      />
+    );
+
+    expect(screen.queryByText('Best practice (not scored)')).not.toBeInTheDocument();
   });
 });

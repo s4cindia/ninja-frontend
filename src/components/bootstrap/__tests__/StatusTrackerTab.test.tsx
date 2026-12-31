@@ -29,7 +29,7 @@ function makeRow(overrides: Partial<CorpusStatusRow> = {}): CorpusStatusRow {
   return {
     serialNumber: 1,
     documentId: 'doc-1',
-    filename: 'Aulakh.pdf',
+    filename: 'X10.pdf',
     pageCount: 295,
     pagesAnnotated: 295,
     status: 'COMPLETED',
@@ -127,7 +127,7 @@ describe('StatusTrackerTab', () => {
         makeRow({
           serialNumber: 2,
           documentId: 'doc-2',
-          filename: 'Acharya.pdf',
+          filename: 'X12.pdf',
           status: 'IN_PROGRESS',
           pagesAnnotated: 50,
           hoursSpent: 2.3,
@@ -146,8 +146,8 @@ describe('StatusTrackerTab', () => {
     } as unknown as ReturnType<typeof useCorpusStatus>);
 
     const { container } = renderTab();
-    expect(screen.getByText('Aulakh.pdf')).toBeInTheDocument();
-    expect(screen.getByText('Acharya.pdf')).toBeInTheDocument();
+    expect(screen.getByText('X10.pdf')).toBeInTheDocument();
+    expect(screen.getByText('X12.pdf')).toBeInTheDocument();
     expect(screen.getByText(/295 \/ 295/)).toBeInTheDocument();
     expect(screen.getByText(/50 \/ 295/)).toBeInTheDocument();
     // Annotator names appear in both the dropdown filter AND the row cells; assert
@@ -191,11 +191,11 @@ describe('StatusTrackerTab', () => {
   it('filters rows by title search (case-insensitive)', () => {
     mockUseCorpusStatus.mockReturnValue({
       data: makeResponse([
-        makeRow({ filename: 'Aulakh.pdf' }),
+        makeRow({ filename: 'X10.pdf' }),
         makeRow({
           serialNumber: 2,
           documentId: 'doc-2',
-          filename: 'Boyd-Hamill.pdf',
+          filename: 'X11.pdf',
         }),
       ]),
       isLoading: false,
@@ -207,10 +207,10 @@ describe('StatusTrackerTab', () => {
 
     renderTab();
     fireEvent.change(screen.getByLabelText(/search title/i), {
-      target: { value: 'BOYD' },
+      target: { value: 'x11' },
     });
-    expect(screen.getByText('Boyd-Hamill.pdf')).toBeInTheDocument();
-    expect(screen.queryByText('Aulakh.pdf')).not.toBeInTheDocument();
+    expect(screen.getByText('X11.pdf')).toBeInTheDocument();
+    expect(screen.queryByText('X10.pdf')).not.toBeInTheDocument();
   });
 
   it('triggers status mutation on pill change', () => {
@@ -267,7 +267,7 @@ describe('StatusTrackerTab', () => {
   it('downloads CSV with the visible (filtered) rows', () => {
     mockUseCorpusStatus.mockReturnValue({
       data: makeResponse([
-        makeRow({ filename: 'Aulakh.pdf', status: 'COMPLETED' }),
+        makeRow({ filename: 'X10.pdf', status: 'COMPLETED' }),
         makeRow({
           serialNumber: 2,
           documentId: 'doc-2',
@@ -297,7 +297,7 @@ describe('StatusTrackerTab', () => {
     };
     expect(args.filename).toMatch(/^annotation-status-\d{4}-\d{2}-\d{2}\.csv$/);
     expect(args.rows.length).toBe(1);
-    expect(args.rows[0].filename).toBe('Aulakh.pdf');
+    expect(args.rows[0].filename).toBe('X10.pdf');
   });
 
   it('toggles sort direction when the same column header is clicked twice', () => {

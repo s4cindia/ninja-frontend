@@ -7,8 +7,11 @@ import { cn } from '@/utils/cn';
 import { api } from '@/services/api';
 import { isMatterhornIssue } from '@/utils/matterhorn';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
+import { RegressionsDrilldown } from '@/components/pdf/RegressionsDrilldown';
 import type { PdfAuditResult } from '@/types/pdf.types';
 import type { AiAnalysis } from '@/components/remediation/IssueCard';
+import type { AutoModeRound } from '@/hooks/useAutoMode';
+import type { RemediationHistoryRun, ReauditComparisonResult } from '@/types/pdf-remediation.types';
 
 // ─── localStorage persistence ─────────────────────────────────────────────────
 
@@ -115,6 +118,31 @@ export interface PdfStatsCardsProps {
   onRetryAutoTag: () => void;
   isRetryingAutoTag: boolean;
   jobId: string;
+  /**
+   * Auto Mode's round-by-round history (same data AutoModeRoundHistory
+   * shows) -- when present, the post-fix validation line below sums
+   * resolved/regressions across every round instead of just the last one,
+   * since postRemediationAudit itself is only ever a single-round snapshot.
+   * Omit (or pass []) to keep the single-round numbers as-is, e.g. for a
+   * manual (non-Auto-Mode) remediation pass that has no round history.
+   */
+  rounds?: AutoModeRound[];
+  /**
+   * Raw, unfiltered remediation history (same data PdfPhaseStepper reads) --
+   * powers the "N regressions" drill-down below (R02-F01). Omit (or pass
+   * []) to keep that figure non-interactive, e.g. for a caller with no
+   * history source available.
+   */
+  remediationHistory?: RemediationHistoryRun[];
+  /**
+   * Full comparison from the most recent manual reaudit action on this job
+   * (Re-run Audit button, or VerifyManualFixesCard's Upload Fixed PDF) --
+   * see RegressionsDrilldown's own doc comment for how this is used and
+   * when it's trusted.
+   */
+  manualReauditDetail?: ReauditComparisonResult | null;
+  /** When manualReauditDetail was captured (ISO timestamp) -- required whenever manualReauditDetail is non-null, see RegressionsDrilldown. */
+  manualReauditDetailCapturedAt?: string | null;
 }
 
 // ─── Card shell ───────────────────────────────────────────────────────────────
@@ -210,8 +238,13 @@ export function PdfStatsCards({
   onRetryAutoTag,
   isRetryingAutoTag,
   jobId,
+  rounds = [],
+  remediationHistory = [],
+  manualReauditDetail = null,
+  manualReauditDetailCapturedAt = null,
 }: PdfStatsCardsProps) {
   const [expanded, setExpanded] = useState<CardState>(() => readStorage());
+  const [isRegressionsModalOpen, setIsRegressionsModalOpen] = useState(false);
 
   const toggle = (card: keyof CardState) =>
     setExpanded(prev => {
@@ -221,6 +254,17 @@ export function PdfStatsCards({
     });
 
   const issues = useMemo(() => auditResult.issues ?? [], [auditResult.issues]);
+
+  // Advisory issues (e.g. a text-only cross-reference with no Link
+  // annotation) flag a best-practice gap, not a scored accessibility
+  // failure -- excluded from the severity-based Total/Others counts below,
+  // but still counted toward AI suggestion coverage (derived, further
+  // down), since they can still get AI guidance/fixes like any other issue.
+  const advisoryCount = useMemo(
+    () => issues.filter((i) => i.advisory === true).length,
+    [issues]
+  );
+  const scoredIssueCount = issues.length - advisoryCount;
 
   const derived = useMemo(() => {
     // auditResult and aiSuggestions are fetched independently (separate
@@ -254,7 +298,7 @@ export function PdfStatsCards({
     const cnt = (arr: AiAnalysis[], pred: (s: AiAnalysis) => boolean) => arr.filter(pred).length;
 
     return {
-      othersCount: issues.length - matterhornIssueCount,
+      othersCount: scoredIssueCount - matterhornIssueCount,
       aiTotal: sugs.length,
       aiFixes: fixes(sugs),
       aiGuidance: guidance(sugs),
@@ -273,7 +317,7 @@ export function PdfStatsCards({
       claudeFixes: fixes(claudeSugs),
       claudeGuidance: guidance(claudeSugs),
     };
-  }, [issues, aiSuggestions, matterhornIssueCount]);
+  }, [issues, aiSuggestions, matterhornIssueCount, scoredIssueCount]);
 
   // Download the Word export through the authenticated api client so the bearer
   // token / interceptors apply (a plain <a href> would 401 in token-auth setups).
@@ -428,19 +472,44 @@ export function PdfStatsCards({
 
   const issuesSummary = (
     <>
-      <SummaryMetric n={issues.length} label="Total" className="font-bold text-gray-900" />
+      <SummaryMetric n={scoredIssueCount} label="Total" className="font-bold text-gray-900" />
       <SummaryMetric n={matterhornIssueCount} label="Matterhorn" className="text-red-700" />
       <SummaryMetric n={derived.othersCount} label="Others" />
+      {advisoryCount > 0 && (
+        <SummaryMetric n={advisoryCount} label="Best practice (not scored)" className="text-gray-500" />
+      )}
       {derived.aiTotal > 0 && (
         <SummaryMetric n={derived.aiTotal} label="AI suggestions" className="text-purple-700" />
       )}
     </>
   );
 
+  // postRemediationAudit is only ever a single round's snapshot -- when
+  // Auto Mode's round history is available, sum resolved/regressions across
+  // every round instead, so "Post-fix validation" reflects the whole run
+  // rather than whichever round happened to finish last (D-21). remaining
+  // is NOT summed -- it's already a running total, not a per-round delta.
+  // Falls back to the single-round numbers untouched when there's no round
+  // history (e.g. a manual, non-Auto-Mode remediation pass).
+  const postFixValidation = useMemo(() => {
+    const audit = autoTagInfo?.postRemediationAudit;
+    if (!audit) return null;
+    if (rounds.length === 0) {
+      return { resolved: audit.resolved, remaining: audit.remaining, regressions: audit.regressions, resolutionRate: audit.resolutionRate };
+    }
+    const resolved = rounds.reduce((sum, r) => sum + (r.resolved ?? 0), 0);
+    const regressions = rounds.reduce((sum, r) => sum + (r.regressions ?? 0), 0);
+    const remaining = rounds[rounds.length - 1].remaining ?? audit.remaining;
+    const resolutionRate = resolved + remaining > 0
+      ? (resolved / (resolved + remaining)) * 100
+      : audit.resolutionRate;
+    return { resolved, remaining, regressions, resolutionRate };
+  }, [autoTagInfo?.postRemediationAudit, rounds]);
+
   const issuesDetail = (
     <>
       <div className="flex items-baseline gap-2">
-        <span className="text-2xl font-bold text-gray-900 tabular-nums">{issues.length}</span>
+        <span className="text-2xl font-bold text-gray-900 tabular-nums">{scoredIssueCount}</span>
         {autoTagInfo?.postRemediationStatus === 'complete' && autoTagInfo.postRemediationAudit ? (
           <InfoTooltip
             content={`${issues.length} = ${autoTagInfo.postRemediationAudit.remaining} still open + ${autoTagInfo.postRemediationAudit.regressions} regressed in the last re-audit round.`}
@@ -479,22 +548,39 @@ export function PdfStatsCards({
         </div>
       </div>
 
-      {autoTagInfo?.postRemediationStatus === 'complete' && autoTagInfo.postRemediationAudit && (
+      {advisoryCount > 0 && (
+        <div className="flex items-baseline justify-between text-xs text-gray-500">
+          <span>Best practice (not scored)</span>
+          <span className="font-mono font-semibold">{advisoryCount}</span>
+        </div>
+      )}
+
+      {autoTagInfo?.postRemediationStatus === 'complete' && postFixValidation && (
         <div className="bg-green-50 rounded-md px-3 py-2 text-xs text-green-800 space-y-1">
           <div className="flex items-center gap-2 font-medium">
             <CheckCircle className="h-3.5 w-3.5 flex-shrink-0" />
-            Post-fix validation · {Math.round(autoTagInfo.postRemediationAudit.resolutionRate)}% resolved
+            Post-fix validation · {Math.round(postFixValidation.resolutionRate)}% resolved
           </div>
           <div className="flex gap-3 pl-5 text-green-700">
-            <InfoTooltip content="Issues the re-audit independently confirmed are now actually fixed, out of everything that was open going into this round.">
-              <span className="underline decoration-dotted"><strong>{autoTagInfo.postRemediationAudit.resolved}</strong> resolved</span>
+            <InfoTooltip content={rounds.length > 0
+              ? 'Issues the re-audits independently confirmed are now actually fixed, summed across every round of this run, out of everything resolved or still open.'
+              : 'Issues the re-audit independently confirmed are now actually fixed, out of everything that was open going into this round.'}
+            >
+              <span className="underline decoration-dotted"><strong>{postFixValidation.resolved}</strong> resolved</span>
             </InfoTooltip>
-            <span><strong>{autoTagInfo.postRemediationAudit.remaining}</strong> remaining</span>
-            {autoTagInfo.postRemediationAudit.regressions > 0 && (
-              <InfoTooltip content="Issues that were fixed in an earlier round but reappeared in this round's re-audit.">
-                <span className="text-amber-700 underline decoration-dotted">
-                  <strong>{autoTagInfo.postRemediationAudit.regressions}</strong> regressions
-                </span>
+            <span><strong>{postFixValidation.remaining}</strong> remaining</span>
+            {postFixValidation.regressions > 0 && (
+              <InfoTooltip content={rounds.length > 0
+                ? 'Issues that were fixed in an earlier round but reappeared in a later one, summed across every round of this run.'
+                : 'Issues that were fixed in an earlier round but reappeared in this round\'s re-audit.'}
+              >
+                <button
+                  type="button"
+                  className="text-amber-700 underline decoration-dotted hover:text-amber-900"
+                  onClick={(e) => { e.stopPropagation(); setIsRegressionsModalOpen(true); }}
+                >
+                  <strong>{postFixValidation.regressions}</strong> regressions
+                </button>
               </InfoTooltip>
             )}
           </div>
@@ -635,6 +721,7 @@ export function PdfStatsCards({
   // ─── Render ──────────────────────────────────────────────────────────────────
 
   return (
+    <>
     <div className="flex gap-4 items-start px-6 py-4 bg-gray-50 border-b border-gray-200">
       <StatsCard
         title="Auto Tag"
@@ -669,5 +756,14 @@ export function PdfStatsCards({
         {aiDetail}
       </StatsCard>
     </div>
+    <RegressionsDrilldown
+      isOpen={isRegressionsModalOpen}
+      onClose={() => setIsRegressionsModalOpen(false)}
+      remediationHistory={remediationHistory}
+      manualReauditDetail={manualReauditDetail}
+      manualReauditDetailCapturedAt={manualReauditDetailCapturedAt}
+      rounds={rounds}
+    />
+    </>
   );
 }

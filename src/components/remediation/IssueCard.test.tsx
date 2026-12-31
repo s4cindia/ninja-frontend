@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach, type Mocked } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -6,15 +7,30 @@ import { api } from '@/services/api';
 import type { PdfAuditIssue } from '@/types/pdf.types';
 
 // Keeps the real (pure) getErrorMessage/getRemediationCycleLockDetails/
-// remediationCycleSourceMessage — a blanket automock would stub these to
-// return undefined, making tests of the 409-lock-conflict handling meaningless.
+// isAutoModeLockHeldError/remediationCycleSourceMessage — a blanket
+// automock would stub these to return undefined, making tests of the
+// 409-lock-conflict handling meaningless.
 vi.mock('@/services/api', async () => {
   const actual = await vi.importActual<typeof import('@/services/api')>('@/services/api');
   return {
     ...actual,
-    api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() },
+    api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   };
 });
+
+// The real default export is a callable function with .success/.error/etc
+// attached -- applyMutation's onError calls toast(...) directly (not just
+// toast.success/toast.error), so the mock must stay callable too.
+vi.mock('react-hot-toast', () => {
+  const toastFn = vi.fn() as unknown as ((...args: unknown[]) => void) & {
+    success: ReturnType<typeof vi.fn>;
+    error: ReturnType<typeof vi.fn>;
+  };
+  toastFn.success = vi.fn();
+  toastFn.error = vi.fn();
+  return { default: toastFn };
+});
+import toast from 'react-hot-toast';
 
 function renderWithQuery(ui: React.ReactElement) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -214,6 +230,19 @@ describe('IssueCard', () => {
       expect(screen.queryByText('Ninja')).not.toBeInTheDocument();
       expect(screen.queryByText('veraPDF')).not.toBeInTheDocument();
       expect(screen.queryByText('pdfa11y')).not.toBeInTheDocument();
+    });
+
+    it('shows a "Best practice (not scored)" label for an advisory issue', () => {
+      const advisoryIssue = { ...mockPdfIssue, advisory: true };
+      renderWithQuery(<IssueCard issue={advisoryIssue} />);
+
+      expect(screen.getByText('Best practice (not scored)')).toBeInTheDocument();
+    });
+
+    it('does not show the advisory label for a normal (non-advisory) issue', () => {
+      renderWithQuery(<IssueCard issue={mockPdfIssue} />);
+
+      expect(screen.queryByText('Best practice (not scored)')).not.toBeInTheDocument();
     });
 
     it('stops event propagation when page badge is clicked', () => {
@@ -503,6 +532,32 @@ describe('IssueCard', () => {
       expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
     });
+
+    // Backend PR #1129: approve/reject (updateStatus) is rejected with a 409
+    // while Auto Mode's own cycle holds the job's lock.
+    it('shows the Auto Mode message, not the raw lock error, when Dismiss hits the 409 lock-held error', async () => {
+      (toast.error as ReturnType<typeof vi.fn>).mockClear();
+      mockApi.patch.mockRejectedValue({
+        isAxiosError: true,
+        message: 'Conflict',
+        response: {
+          status: 409,
+          data: {
+            error: {
+              code: 'REMEDIATION_CYCLE_LOCK_HELD',
+              message: "Another remediation cycle (source: auto_mode_loop) currently holds this job's lock -- the loop cannot start yet.",
+            },
+          },
+        },
+      });
+      renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={mockAiSuggestion} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+      await waitFor(() => expect(mockApi.patch).toHaveBeenCalled());
+      expect(toast.error).toHaveBeenCalledWith('Auto Mode is running on this job; try again when it finishes');
+      expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('the loop cannot start yet'));
+    });
   });
 
   describe('disableManualActions (Comparison Study Auto Mode)', () => {
@@ -628,7 +683,7 @@ describe('IssueCard', () => {
     });
   });
 
-  // QC brief Theme B (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md): a fix
+  // QC brief Theme B (internal 2026-11-23 QC brief): a fix
   // was applied but a later audit re-detected the identical finding --
   // resolveSuggestionStatus resets status away from 'applied' and sets this
   // flag instead, so the card must surface it as its own warning, distinct
@@ -688,7 +743,7 @@ describe('IssueCard', () => {
     });
   });
 
-  // QC brief Theme B3 (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md): a
+  // QC brief Theme B3 (internal 2026-11-23 QC brief): a
   // requiresManualReview row whose short-alt baseline already auto-applied
   // (status 'applied') but whose long description no human has reviewed
   // yet (manualReviewCompletedAt is null) -- a distinct, still-open state
@@ -945,3 +1000,573 @@ describe('IssueCard', () => {
     });
   });
 });
+
+// Backend #927: a suggestion with nothing to apply (the image is already
+// inside tagged content) is terminal 'not-applicable', with the reason in
+// lastErrorReason.
+describe('IssueCard -- terminal and unknown suggestion statuses', () => {
+  const base: AiAnalysis = {
+    id: 'ai-na',
+    jobId: 'job-1',
+    issueId: 'pdf-issue-1',
+    suggestionType: 'alt-text',
+    value: 'A description',
+    guidance: null,
+    confidence: 0.92,
+    rationale: 'because',
+    model: 'gemini',
+    applyMode: 'apply-to-pdf',
+    status: 'not-applicable',
+    lastErrorReason: 'Not applicable: the image is already inside tagged content (an existing Figure)',
+    createdAt: '2024-01-15T10:00:00Z',
+    updatedAt: '2024-01-15T10:00:00Z',
+  };
+
+  const actionButtons = ['Approve', 'Apply', 'Dismiss', 'Retry'];
+
+  it('shows "Not applicable" with the stored reason and no Approve/Apply/Dismiss/Retry', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={base} />);
+
+    expect(screen.getByText('Not applicable')).toBeInTheDocument();
+    expect(screen.getByText(base.lastErrorReason!)).toBeInTheDocument();
+    for (const name of actionButtons) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it('shows "Not applicable" without a reason line when none is stored', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={{ ...base, lastErrorReason: null }} />);
+
+    expect(screen.getByText('Not applicable')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  });
+
+  it('never renders a status it does not know as pending: shown as-is, without actions', () => {
+    const unknown = { ...base, status: 'some-future-status' } as unknown as AiAnalysis;
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={unknown} />);
+
+    expect(screen.getByText('Status: some-future-status')).toBeInTheDocument();
+    for (const name of actionButtons) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+  });
+
+  it('still offers Approve/Apply/Dismiss for pending (control)', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={{ ...base, status: 'pending', lastErrorReason: null }} />);
+
+    for (const name of ['Approve', 'Apply', 'Dismiss']) {
+      expect(screen.getByRole('button', { name })).toBeInTheDocument();
+    }
+  });
+});
+
+// Backend PR #1077: a contrast fix withheld as a possible detection false
+// positive (isContrastDetectionFalsePositive) goes terminal 'not-applicable'
+// with requiresManualReview set and the reason in guidance -- but the
+// suggestion's own `value` (the corrected color it would have applied) is
+// left over from before the hold, and must not mask that reason.
+describe('IssueCard -- contrast issue held for manual review (not-applicable + requiresManualReview)', () => {
+  const base: AiAnalysis = {
+    id: 'ai-contrast',
+    jobId: 'job-1',
+    issueId: 'pdf-issue-1',
+    suggestionType: 'color-contrast-fix',
+    value: '#1a1a1a',
+    guidance: "Ninja's colour computation says this passes; audit disagrees. Check visually. Measured #1a1a1a on #ffffff = 5.2:1, required 4.5:1.",
+    confidence: 0.95,
+    rationale: 'because',
+    model: 'rule-based',
+    applyMode: 'apply-to-pdf',
+    status: 'not-applicable',
+    lastErrorReason: "Ninja's colour computation says this passes; audit disagrees. Check visually. Measured #1a1a1a on #ffffff = 5.2:1, required 4.5:1.",
+    requiresManualReview: true,
+    manualReviewCompletedAt: null,
+    createdAt: '2024-01-15T10:00:00Z',
+    updatedAt: '2024-01-15T10:00:00Z',
+  };
+
+  it('shows the manual-review reason as plain text instead of the leftover corrected-color value', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={base} />);
+
+    expect(screen.getByText(base.guidance!)).toBeInTheDocument();
+    expect(screen.queryByText('#1a1a1a')).not.toBeInTheDocument();
+  });
+
+  it('does not show the reason twice (once via guidance, once via lastErrorReason)', () => {
+    renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={base} />);
+
+    expect(screen.getAllByText(base.guidance!)).toHaveLength(1);
+  });
+
+  it('falls back to the leftover value once the manual review is marked complete', () => {
+    renderWithQuery(
+      <IssueCard
+        issue={mockPdfIssue}
+        jobId="job-1"
+        aiSuggestion={{ ...base, manualReviewCompletedAt: '2024-01-16T00:00:00Z' }}
+      />
+    );
+
+    expect(screen.getByText('#1a1a1a')).toBeInTheDocument();
+  });
+});
+
+// "Mark reviewed" (design approved 2026-12-22, backend PR ninja-backend#1109):
+// records a human review decision (decision: 'resolved' | 'acknowledged' --
+// exact backend casing from reviewSchema, confirmed via the PR diff) for an
+// issue the backend says is reviewable (canReview), independent of whether
+// it has an AI-generated suggestion to apply at all.
+describe('IssueCard -- "Mark reviewed" (PDF)', () => {
+  const mockApi = api as Mocked<typeof api>;
+
+  const guidanceOnlySuggestion: AiAnalysis = {
+    id: 'ai-1',
+    jobId: 'job-1',
+    issueId: 'pdf-issue-1',
+    suggestionType: 'alt-text',
+    value: null,
+    guidance: 'Consider adding a caption.',
+    confidence: 0.8,
+    rationale: 'because',
+    model: 'gemini',
+    applyMode: 'guidance-only',
+    status: 'pending',
+    canReview: true,
+    createdAt: '2024-01-15T10:00:00Z',
+    updatedAt: '2024-01-15T10:00:00Z',
+  };
+
+  const manualReviewSuggestion: AiAnalysis = {
+    ...guidanceOnlySuggestion,
+    applyMode: 'guidance-only',
+    requiresManualReview: true,
+    guidance: 'Needs a subject matter expert.',
+  };
+
+  const reviewedData: AiAnalysis = {
+    ...guidanceOnlySuggestion,
+    reviewedAt: '2024-02-01T12:00:00Z',
+    reviewedBy: 'user-1',
+    reviewedByName: 'Jordan Rivera',
+    reviewReason: 'Confirmed correct in Acrobat Pro.',
+    reviewDecision: 'acknowledged',
+  };
+
+  beforeEach(() => {
+    mockApi.post.mockReset();
+    mockApi.delete.mockReset();
+  });
+
+  // Mirrors how PdfAuditResultsPage actually drives IssueCard: aiSuggestion
+  // flows back in through onAiSuggestionChange, and the same card instance
+  // (key={issue.id}) can be reused across a job switch.
+  function ControlledReviewCard({
+    initialSuggestion,
+  }: {
+    initialSuggestion?: AiAnalysis;
+  }) {
+    const [jobId, setJobId] = useState('job-1');
+    const [suggestion, setSuggestion] = useState(initialSuggestion);
+    return (
+      <>
+        <button type="button" onClick={() => setJobId('job-2')}>
+          Switch job
+        </button>
+        <button type="button" onClick={() => setSuggestion((s) => (s ? { ...s } : s))}>
+          Poke (simulate poll rerender)
+        </button>
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId={jobId}
+          aiSuggestion={suggestion}
+          canReview={true}
+          onAiSuggestionChange={setSuggestion}
+        />
+      </>
+    );
+  }
+
+  describe('trigger visibility', () => {
+    it('shows "Mark reviewed" for a guidance-only suggestion the backend says canReview', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+
+      expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeInTheDocument();
+    });
+
+    it('does not show "Mark reviewed" when canReview is false', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={{ ...guidanceOnlySuggestion, canReview: false }} canReview={false} />
+      );
+
+      expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    });
+
+    it('shows "Mark reviewed" for an issue with no AI suggestion at all, driven purely by the caller\'s canReview prop', () => {
+      renderWithQuery(<IssueCard issue={mockPdfIssue} jobId="job-1" canReview={true} />);
+
+      expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeInTheDocument();
+    });
+
+    it('never shows "Mark reviewed" for an EPUB issue, even if canReview is true', () => {
+      renderWithQuery(<IssueCard issue={mockEpubIssue} jobId="job-1" canReview={true} />);
+
+      expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    });
+
+    it('hides the trigger once the issue is already reviewed', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }} canReview={true} />
+      );
+
+      expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    });
+
+    it('disables the trigger while disableManualActions is true, with an explanatory title', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} disableManualActions={true} />
+      );
+
+      const trigger = screen.getByRole('button', { name: 'Mark reviewed' });
+      expect(trigger).toBeDisabled();
+      expect(trigger).toHaveAttribute('title', expect.stringMatching(/Auto Remediation is running/));
+    });
+  });
+
+  describe('the dialog', () => {
+    it('opens on click, with a labelled Decision radiogroup and a required Reason field, neither decision preselected', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      expect(screen.getByRole('radiogroup', { name: 'Decision' })).toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: /Resolved/ })).not.toBeChecked();
+      expect(screen.getByRole('radio', { name: /Acknowledged/ })).not.toBeChecked();
+      expect(screen.getByLabelText(/Reason/)).toBeInTheDocument();
+    });
+
+    it('keeps Save review disabled until both a decision and a reason are given', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      const saveButton = screen.getByRole('button', { name: 'Save review' });
+      expect(saveButton).toBeDisabled();
+
+      // Reason alone isn't enough -- staging feedback: a preselected decision
+      // used to let this through with a decision the operator never chose.
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
+      expect(saveButton).toBeDisabled();
+
+      // Decision alone isn't enough either.
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: '' } });
+      fireEvent.click(screen.getByRole('radio', { name: /Resolved/ }));
+      expect(saveButton).toBeDisabled();
+
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
+      expect(saveButton).not.toBeDisabled();
+    });
+
+    it('shows a visible, aria-linked error if submitted with an empty reason', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      const reasonField = screen.getByLabelText(/Reason/);
+      fireEvent.blur(reasonField);
+
+      const error = screen.getByText('Reason is required.');
+      expect(error).toBeInTheDocument();
+      expect(reasonField).toHaveAttribute('aria-invalid', 'true');
+      expect(reasonField).toHaveAttribute('aria-describedby', error.id);
+    });
+
+    it('submits the selected decision and trimmed reason to the review endpoint', async () => {
+      mockApi.post.mockResolvedValue({ data: { data: { ...guidanceOnlySuggestion, ...reviewedData } } });
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      fireEvent.click(screen.getByRole('radio', { name: /Acknowledged/ }));
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: '  Looks correct.  ' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
+
+      await waitFor(() => {
+        expect(mockApi.post).toHaveBeenCalledWith('/pdf/job-1/ai-analysis/pdf-issue-1/review', {
+          decision: 'acknowledged',
+          reason: 'Looks correct.',
+        });
+      });
+    });
+
+    it('closes the dialog and returns focus to the trigger on Cancel', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      const trigger = screen.getByRole('button', { name: 'Mark reviewed' });
+      fireEvent.click(trigger);
+      expect(screen.getByRole('button', { name: 'Save review' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+      expect(screen.queryByRole('button', { name: 'Save review' })).not.toBeInTheDocument();
+      expect(trigger).toHaveFocus();
+    });
+  });
+
+  describe('reviewed-state display', () => {
+    it('replaces the blue AI Guidance box with the reviewed block for a guidance-only suggestion', () => {
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+        />
+      );
+
+      expect(screen.queryByText('AI Guidance')).not.toBeInTheDocument();
+      expect(screen.getByText('Acknowledged')).toBeInTheDocument();
+      expect(screen.getByText('Confirmed correct in Acrobat Pro.')).toBeInTheDocument();
+      expect(screen.getByText(/Jordan Rivera/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Undo review' })).toBeInTheDocument();
+    });
+
+    it('replaces the amber Manual Review Required box with the reviewed block', () => {
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...manualReviewSuggestion, ...reviewedData, reviewDecision: 'resolved' }}
+          canReview={true}
+        />
+      );
+
+      expect(screen.queryByText('Manual Review Required')).not.toBeInTheDocument();
+      expect(screen.getByText('Resolved')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Undo review' })).toBeInTheDocument();
+    });
+
+    it('DELETEs the review endpoint when "Undo review" is clicked', async () => {
+      mockApi.delete.mockResolvedValue({ data: { data: { ...guidanceOnlySuggestion, reviewedAt: null } } });
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
+
+      await waitFor(() => {
+        expect(mockApi.delete).toHaveBeenCalledWith('/pdf/job-1/ai-analysis/pdf-issue-1/review');
+      });
+    });
+
+    it('disables "Undo review" while disableManualActions is true', () => {
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+          disableManualActions={true}
+        />
+      );
+
+      expect(screen.getByRole('button', { name: 'Undo review' })).toBeDisabled();
+    });
+
+    it('calls onAiSuggestionChange with the updated row after undoing', async () => {
+      const updated = { ...guidanceOnlySuggestion, reviewedAt: null, reviewedByName: null };
+      mockApi.delete.mockResolvedValue({ data: { data: updated } });
+      const onAiSuggestionChange = vi.fn();
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+          onAiSuggestionChange={onAiSuggestionChange}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
+
+      await waitFor(() => expect(onAiSuggestionChange).toHaveBeenCalledWith(updated));
+    });
+  });
+
+  // Backend PR #1129: Mark reviewed / Undo review are rejected with a 409
+  // while Auto Mode's own cycle holds the job's lock.
+  describe('Auto Mode lock-held 409 (REMEDIATION_CYCLE_LOCK_HELD)', () => {
+    const lockHeldError = {
+      isAxiosError: true,
+      message: 'Conflict',
+      response: {
+        status: 409,
+        data: {
+          error: {
+            code: 'REMEDIATION_CYCLE_LOCK_HELD',
+            message: "Another remediation cycle (source: auto_mode_loop) currently holds this job's lock -- the loop cannot start yet.",
+          },
+        },
+      },
+    };
+
+    beforeEach(() => {
+      (toast.error as ReturnType<typeof vi.fn>).mockClear();
+    });
+
+    it('shows the Auto Mode message and keeps the dialog open with the typed reason kept when Mark reviewed hits the 409', async () => {
+      mockApi.post.mockRejectedValue(lockHeldError);
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+      fireEvent.click(screen.getByRole('radio', { name: /Acknowledged/ }));
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
+
+      await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+      expect(toast.error).toHaveBeenCalledWith('Auto Mode is running on this job; try again when it finishes');
+      expect(toast.error).not.toHaveBeenCalledWith(expect.stringContaining('the loop cannot start yet'));
+      // Dialog is still open, and the typed reason survived the error.
+      expect(screen.getByRole('button', { name: 'Save review' })).toBeInTheDocument();
+      expect(screen.getByLabelText(/Reason/)).toHaveValue('Looks correct.');
+    });
+
+    it('shows the Auto Mode message when Undo review hits the 409, and leaves the reviewed state as-is', async () => {
+      mockApi.delete.mockRejectedValue(lockHeldError);
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+        />
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
+
+      await waitFor(() => expect(mockApi.delete).toHaveBeenCalled());
+      expect(toast.error).toHaveBeenCalledWith('Auto Mode is running on this job; try again when it finishes');
+      // Still shown as reviewed -- the failed undo did not flip local state.
+      expect(screen.getByRole('button', { name: 'Undo review' })).toBeInTheDocument();
+    });
+  });
+
+  // CodeRabbit review on PR #446 -- confirmed against the merged code and
+  // fixed because each meets the stop rule (hides a needed control, marks
+  // the wrong issue, or breaks keyboard/screen-reader use).
+  describe('keyboard activation of nested controls (CodeRabbit)', () => {
+    it('opens the dialog on Enter at "Mark reviewed" without firing the card\'s own onClick', () => {
+      const onClick = vi.fn();
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} onClick={onClick} />
+      );
+
+      const trigger = screen.getByRole('button', { name: 'Mark reviewed' });
+      const notPrevented = fireEvent.keyDown(trigger, { key: 'Enter' });
+
+      expect(notPrevented).toBe(true);
+      expect(onClick).not.toHaveBeenCalled();
+    });
+
+    it('activates "Undo review" on Enter without firing the card\'s own onClick', () => {
+      const onClick = vi.fn();
+      renderWithQuery(
+        <IssueCard
+          issue={mockPdfIssue}
+          jobId="job-1"
+          aiSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }}
+          canReview={true}
+          onClick={onClick}
+        />
+      );
+
+      const undoButton = screen.getByRole('button', { name: 'Undo review' });
+      const notPrevented = fireEvent.keyDown(undoButton, { key: 'Enter' });
+
+      expect(notPrevented).toBe(true);
+      expect(onClick).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('dialog accessible name (CodeRabbit)', () => {
+    it('names the dialog for assistive tech via aria-labelledby on its own heading', () => {
+      renderWithQuery(
+        <IssueCard issue={mockPdfIssue} jobId="job-1" aiSuggestion={guidanceOnlySuggestion} canReview={true} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+
+      expect(screen.getByRole('dialog', { name: 'Mark reviewed' })).toBeInTheDocument();
+    });
+  });
+
+  describe('focus restore after a mutation (CodeRabbit)', () => {
+    it('moves focus to "Undo review" once a successful save replaces the trigger with the reviewed block', async () => {
+      mockApi.post.mockResolvedValue({ data: { data: { ...guidanceOnlySuggestion, ...reviewedData } } });
+      renderWithQuery(<ControlledReviewCard initialSuggestion={guidanceOnlySuggestion} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+      fireEvent.click(screen.getByRole('radio', { name: /Acknowledged/ }));
+      fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: 'Looks correct.' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save review' }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Undo review' })).toHaveFocus();
+      });
+    });
+
+    it('moves focus back to the "Mark reviewed" trigger once a successful undo restores it', async () => {
+      mockApi.delete.mockResolvedValue({
+        data: { data: { ...guidanceOnlySuggestion, reviewedAt: null, reviewedByName: null, reviewReason: null, reviewDecision: null } },
+      });
+      renderWithQuery(<ControlledReviewCard initialSuggestion={{ ...guidanceOnlySuggestion, ...reviewedData }} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Undo review' }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: 'Mark reviewed' })).toHaveFocus();
+      });
+    });
+  });
+
+  describe('unstable callback / cross-job safety (CodeRabbit)', () => {
+    it('does not steal focus from the reason textarea on an unrelated rerender (e.g. AI-analysis polling)', () => {
+      renderWithQuery(<ControlledReviewCard initialSuggestion={guidanceOnlySuggestion} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+      const reasonField = screen.getByLabelText(/Reason/);
+      fireEvent.change(reasonField, { target: { value: 'Still typing' } });
+      reasonField.focus();
+      expect(reasonField).toHaveFocus();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Poke (simulate poll rerender)' }));
+
+      expect(reasonField).toHaveFocus();
+      expect(reasonField).toHaveValue('Still typing');
+    });
+
+    it('closes the dialog if the card is reused for a different job while it is open', () => {
+      renderWithQuery(<ControlledReviewCard initialSuggestion={guidanceOnlySuggestion} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+      expect(screen.getByRole('button', { name: 'Save review' })).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Switch job' }));
+
+      expect(screen.queryByRole('button', { name: 'Save review' })).not.toBeInTheDocument();
+    });
+  });
+});
+

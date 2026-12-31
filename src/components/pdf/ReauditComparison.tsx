@@ -148,7 +148,10 @@ function MetricCard({ label, value, icon, variant }: {
   );
 }
 
-function IssueRow({ issue, status }: {
+/** Exported for reuse by RegressionsDrilldown (R02-F01), which shows the
+ * same regression rows using the full manual-reaudit response this page's
+ * own section above discards. */
+export function IssueRow({ issue, status }: {
   issue: Issue;
   status: 'resolved' | 'remaining' | 'regression';
 }) {

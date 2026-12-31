@@ -5,8 +5,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ComparisonTrialReportPage from './ComparisonTrialReportPage';
 import { comparisonStudyService, uploadExternalPacReportFile } from '@/services/comparisonStudy.service';
 import type { TrialReport, ComparisonTrialWithJob, ExternalPacReport, ManualFixItem } from '@/types/comparisonStudy.types';
+import { PAC_CATEGORIES, type PacCategoryCount } from '@/types/pacCategories';
 
 vi.mock('@/services/comparisonStudy.service');
+
+function buildCategories(overrides: Partial<Record<string, Partial<PacCategoryCount>>> = {}): PacCategoryCount[] {
+  return PAC_CATEGORIES.map(({ key }) => ({
+    key,
+    passed: 0,
+    warned: 0,
+    failed: 0,
+    ...overrides[key],
+  }));
+}
 
 const mockService = vi.mocked(comparisonStudyService);
 const mockUploadFile = vi.mocked(uploadExternalPacReportFile);
@@ -234,7 +245,7 @@ describe('ComparisonTrialReportPage', () => {
       expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('href', 'https://s3.example/presigned-get');
     });
 
-    it('uploads the file then confirms with the hand-typed summary counts (presign + S3 PUT mechanics are covered in comparisonStudy.service.test.ts)', async () => {
+    it('uploads the file then confirms with Pass/Fail computed from the category rows (presign + S3 PUT mechanics are covered in comparisonStudy.service.test.ts)', async () => {
       mockService.getTrialReport.mockRejectedValue(new Error('404'));
       mockUploadFile.mockResolvedValue(undefined);
       mockService.confirmExternalPacReportUpload.mockResolvedValue(mockPacReport());
@@ -250,8 +261,8 @@ describe('ComparisonTrialReportPage', () => {
 
       const file = new File(['%PDF-1.4'], 'export.pdf', { type: 'application/pdf' });
       fireEvent.change(await screen.findByLabelText('PAC Report File'), { target: { files: [file] } });
-      fireEvent.change(screen.getByLabelText('Pass'), { target: { value: '20' } });
-      fireEvent.change(screen.getByLabelText('Fail'), { target: { value: '3' } });
+      fireEvent.change(screen.getByLabelText('PDF Syntax passed'), { target: { value: '20' } });
+      fireEvent.change(screen.getByLabelText('PDF Syntax failed'), { target: { value: '3' } });
 
       fireEvent.click(screen.getByRole('button', { name: 'Upload PAC Report' }));
 
@@ -262,7 +273,7 @@ describe('ComparisonTrialReportPage', () => {
         expect(mockService.confirmExternalPacReportUpload).toHaveBeenCalledWith('trial-1', {
           originalFileName: 'export.pdf',
           mimeType: 'application/pdf',
-          summary: { pass: 20, fail: 3 },
+          summary: { pass: 20, fail: 3, categories: buildCategories({ pdf_syntax: { passed: 20, failed: 3 } }) },
         });
       });
       // regression (CodeRabbit finding on PR #335): the upload form must
@@ -272,18 +283,18 @@ describe('ComparisonTrialReportPage', () => {
       expect(screen.queryByRole('button', { name: 'Upload PAC Report' })).not.toBeInTheDocument();
     });
 
-    it('regression (CodeRabbit finding on PR #335): rejects a non-integer or negative summary count instead of silently sending it', async () => {
+    it('regression (CodeRabbit finding on PR #335): rejects a non-integer or negative category count instead of silently sending it', async () => {
       mockService.getTrialReport.mockRejectedValue(new Error('404'));
 
       renderPage();
 
       const file = new File(['%PDF-1.4'], 'export.pdf', { type: 'application/pdf' });
       fireEvent.change(await screen.findByLabelText('PAC Report File'), { target: { files: [file] } });
-      fireEvent.change(screen.getByLabelText('Pass'), { target: { value: '1.5' } });
+      fireEvent.change(screen.getByLabelText('PDF Syntax passed'), { target: { value: '1.5' } });
 
       fireEvent.click(screen.getByRole('button', { name: 'Upload PAC Report' }));
 
-      expect(await screen.findByText('Pass must be a whole number of 0 or more.')).toBeInTheDocument();
+      expect(await screen.findByText('PDF Syntax passed must be a whole number of 0 or more.')).toBeInTheDocument();
       expect(mockService.confirmExternalPacReportUpload).not.toHaveBeenCalled();
       expect(mockUploadFile).not.toHaveBeenCalled();
     });

@@ -62,7 +62,7 @@ describe('DocumentUploader upload progress', () => {
       />
     );
 
-    await selectFileAndStartUpload(pdfFile('FMHE_PDF.pdf', 330 * 1024 * 1024));
+    await selectFileAndStartUpload(pdfFile('X4.pdf', 330 * 1024 * 1024));
 
     await waitFor(() => expect(capturedProgress).toBeDefined());
 
@@ -143,14 +143,14 @@ describe('DocumentUploader upload progress', () => {
       />
     );
 
-    await selectFileAndStartUpload(pdfFile('Bressler_187513.pdf', 9.2 * 1024 * 1024));
+    await selectFileAndStartUpload(pdfFile('X9.pdf', 9.2 * 1024 * 1024));
 
     await waitFor(() => expect(capturedProgress).toBeDefined());
     act(() => {
       capturedProgress!({ loaded: 3.7 * 1024 * 1024, total: 9.2 * 1024 * 1024, percentage: 40 });
     });
 
-    expect(await screen.findByText('Bressler_187513.pdf')).toBeInTheDocument();
+    expect(await screen.findByText('X9.pdf')).toBeInTheDocument();
     expect(screen.getByText('Uploading and auditing...')).toBeInTheDocument();
   });
 
@@ -192,14 +192,14 @@ describe('DocumentUploader upload progress', () => {
       />
     );
 
-    await selectFileAndStartUpload(pdfFile('Farrar.pdf', 12 * 1024 * 1024));
+    await selectFileAndStartUpload(pdfFile('sample-b.pdf', 12 * 1024 * 1024));
 
     expect(await screen.findByText('Audit Complete')).toBeInTheDocument();
     // The file name must still be shown once the audit has finished, not
     // just during the uploading/queued/processing states (#368 fixed only
     // those; the Complete branch is rendered separately and never read
     // selectedFile at all).
-    expect(screen.getByText('Farrar.pdf')).toBeInTheDocument();
+    expect(screen.getByText('sample-b.pdf')).toBeInTheDocument();
     // The Timing table's own Total row (PdfJobProgressPanel got this in
     // #369, but the Complete branch builds its own separate table that
     // never got it). Asserting the duration cell is real, computed content
@@ -231,7 +231,7 @@ describe('DocumentUploader upload progress', () => {
       />
     );
 
-    await selectFileAndStartUpload(pdfFile('Farrar.pdf', 12 * 1024 * 1024));
+    await selectFileAndStartUpload(pdfFile('sample-b.pdf', 12 * 1024 * 1024));
 
     await waitFor(() => expect(onJobCreated).toHaveBeenCalledWith('job-456'));
     expect(onJobCreated).toHaveBeenCalledTimes(1);
@@ -513,6 +513,118 @@ describe('DocumentUploader upload progress', () => {
         fullQC: true,
       })
     );
+  });
+
+  // Synthetic, checksum-valid ISBN-13s only (public repo).
+  it('threads produceAccessibleEpub and epubIsbn into the direct-upload extra fields', async () => {
+    mockUploadService.uploadFile.mockResolvedValue({
+      uploadMethod: 'direct',
+      jobId: 'job-998',
+    } as Awaited<ReturnType<typeof uploadService.uploadFile>>);
+
+    render(
+      <DocumentUploader
+        acceptedFileTypes={['pdf']}
+        endpoints={{ pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } }}
+        produceAccessibleEpub={true}
+        epubIsbn="9780306406157"
+        onJobCreated={vi.fn()}
+      />
+    );
+
+    await selectFileAndStartUpload(pdfFile('epub-flag.pdf', 1024));
+
+    await waitFor(() => expect(mockUploadService.uploadFile).toHaveBeenCalled());
+    expect(mockUploadService.uploadFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      '/pdf/audit-upload',
+      { produceAccessibleEpub: 'true', epubIsbn: '9780306406157' }
+    );
+  });
+
+  it('includes produceAccessibleEpub (JSON boolean) and epubIsbn in the auditFile body for the presigned-S3 path', async () => {
+    mockUploadService.uploadFile.mockResolvedValue({
+      uploadMethod: 's3',
+      fileId: 'file-126',
+      fileKey: 'file-126',
+    } as Awaited<ReturnType<typeof uploadService.uploadFile>>);
+    mockApiPost.mockResolvedValue({ data: { data: { jobId: 'job-558' } } });
+
+    render(
+      <DocumentUploader
+        acceptedFileTypes={['pdf']}
+        endpoints={{ pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } }}
+        produceAccessibleEpub={true}
+        epubIsbn="9781861972712"
+        onJobCreated={vi.fn()}
+      />
+    );
+
+    await selectFileAndStartUpload(pdfFile('epub-flag-s3.pdf', 1024));
+
+    await waitFor(() =>
+      expect(mockApiPost).toHaveBeenCalledWith('/pdf/audit-file', {
+        fileId: 'file-126',
+        produceAccessibleEpub: true,
+        epubIsbn: '9781861972712',
+      })
+    );
+  });
+
+  it('does not start the upload while uploadBlockedReason is set, and shows the reason', async () => {
+    render(
+      <DocumentUploader
+        acceptedFileTypes={['pdf']}
+        endpoints={{ pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } }}
+        uploadBlockedReason="Fix the EPUB ISBN (or clear it) to upload."
+        onJobCreated={vi.fn()}
+      />
+    );
+
+    await selectFileAndStartUpload(pdfFile('blocked.pdf', 1024));
+
+    expect(screen.getByRole('button', { name: 'Start Accessibility Audit' })).toBeDisabled();
+    expect(screen.getByText('Fix the EPUB ISBN (or clear it) to upload.')).toBeInTheDocument();
+    expect(mockUploadService.uploadFile).not.toHaveBeenCalled();
+  });
+
+  it('with the workflow enabled, shows the block reason instead of the "Starting agentic workflow" spinner, and auto-uploads once it clears', async () => {
+    mockTenantConfig.getWorkflowConfig.mockResolvedValue({ enabled: true } as Awaited<ReturnType<typeof tenantConfigService.getWorkflowConfig>>);
+    mockUploadService.uploadFile.mockResolvedValue({
+      uploadMethod: 'direct',
+      jobId: 'job-999',
+    } as Awaited<ReturnType<typeof uploadService.uploadFile>>);
+    const props = {
+      acceptedFileTypes: ['pdf'] as ('pdf' | 'epub')[],
+      endpoints: { pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } },
+      produceAccessibleEpub: true,
+      onJobCreated: vi.fn(),
+    };
+
+    // The page sends no epubIsbn while the field holds a typo, plus the reason.
+    const { rerender } = render(
+      <DocumentUploader {...props} uploadBlockedReason="Fix the EPUB ISBN (or clear it) to upload." />
+    );
+    await waitFor(() => expect(mockTenantConfig.getWorkflowConfig).toHaveBeenCalled());
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [pdfFile('blocked-workflow.pdf', 1024)] } });
+
+    expect(await screen.findByText('Fix the EPUB ISBN (or clear it) to upload.')).toBeInTheDocument();
+    expect(screen.queryByText(/Starting agentic workflow/)).not.toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 700)); // past the 500 ms auto-upload delay
+    expect(mockUploadService.uploadFile).not.toHaveBeenCalled();
+
+    // ISBN fixed: the reason goes and the held auto-upload starts.
+    rerender(<DocumentUploader {...props} epubIsbn="9780306406157" />);
+
+    await waitFor(() => expect(mockUploadService.uploadFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      '/pdf/audit-upload',
+      { produceAccessibleEpub: 'true', epubIsbn: '9780306406157' }
+    ));
+    expect(screen.queryByText('Fix the EPUB ISBN (or clear it) to upload.')).not.toBeInTheDocument();
   });
 
   it('shows the backend error message (not axios\'s generic status-code text) when the upload is rejected, e.g. NOT_TEAM_LEADER_OF_EXECUTIVE', async () => {

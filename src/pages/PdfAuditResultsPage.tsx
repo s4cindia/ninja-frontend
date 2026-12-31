@@ -23,7 +23,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { FileText, Loader2, Download, Share2, RotateCw, Filter, X, ChevronDown, ListChecks, Maximize2, Minimize2, Zap, Sparkles, FileWarning, Tags, ClipboardList } from 'lucide-react';
+import { FileText, Loader2, Download, Share2, RotateCw, Filter, X, ChevronDown, ListChecks, Maximize2, Minimize2, Zap, Sparkles, FileWarning, Tags, ClipboardList, ShieldCheck, BookOpen, ImageIcon } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { Card, CardContent } from '@/components/ui/Card';
 import { Alert } from '@/components/ui/Alert';
@@ -32,8 +32,12 @@ import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { Dialog, DialogContent } from '@/components/ui/Dialog';
+import { CopyJobIdButton } from '@/components/jobs';
 import { MatterhornSummary } from '@/components/pdf/MatterhornSummary';
 import { PacReportModal } from '@/components/pdf/PacReportModal';
+import { AcrobatReportModal } from '@/components/pdf/AcrobatReportModal';
+import { CertificationModal } from '@/components/pdf/CertificationModal';
+import { AccessibleEpubModal } from '@/components/pdf/AccessibleEpubModal';
 import { PdfPageNavigator } from '@/components/pdf/PdfPageNavigator';
 import { PdfPreviewPanel } from '@/components/pdf/PdfPreviewPanel';
 import { PdfStatsCards } from '@/components/pdf/PdfStatsCards';
@@ -48,6 +52,7 @@ import { ApplyAllSuggestionsPanel } from '@/components/remediation/ApplyAllSugge
 import { ApplyFailureReportModal } from '@/components/remediation/ApplyFailureReportModal';
 import { HandoffNoteModal } from '@/components/remediation/HandoffNoteModal';
 import { QcNotesModal } from '@/components/pdf/QcNotesModal';
+import { FiguresReviewModal } from '@/components/pdf/FiguresReviewModal';
 import { FeedbackModal } from '@/components/feedback';
 import { useRemediationTimer } from '@/hooks/useRemediationTimer';
 import { triggerAiAnalysis, type AiRemediationOverrides } from '@/services/api/pdfAiAnalysis.service';
@@ -90,7 +95,7 @@ import { cn } from '@/utils/cn';
 import { validateJobId } from '@/utils/validation';
 import { useCreateRemediationPlan } from '@/hooks/usePdfRemediation';
 import { useComparisonTrial, useInvalidateComparisonTrial } from '@/hooks/useComparisonStudy';
-import { useAutoModeStatus, useAutoModeRoundHistory, useStartAutoMode, useStopAutoMode, useRemediationHistory, useBudgetEstimate, useJobSettings } from '@/hooks/useAutoMode';
+import { useAutoModeStatus, useAutoModeRoundHistory, useStartAutoMode, useStopAutoMode, useRemediationHistory, useBudgetEstimate, useJobSettings, autoModeStartErrorMessage } from '@/hooks/useAutoMode';
 import { useStructureTags, useRetagStructureElement } from '@/hooks/useStructureTags';
 import { useApplyProgress } from '@/hooks/useApplyProgress';
 import { AutoModeStatusCard } from '@/components/pdf/AutoModeStatusCard';
@@ -115,7 +120,7 @@ interface IssueFilters {
   wcagCriterion: string | 'all';
   matterhornCategory: string | 'all';
   categories: Set<string>;
-  aiAction: 'all' | 'fixable' | 'guidance-only' | 'applied' | 'rejected' | 'failed';
+  aiAction: 'all' | 'fixable' | 'guidance-only' | 'applied' | 'rejected' | 'failed' | 'reviewed';
   pageNumber: number | 'all';
   searchText: string;
   showMatterhornOnly: boolean;
@@ -308,6 +313,11 @@ export const PdfAuditResultsPage: React.FC = () => {
 
   // AI analysis state
   const [aiSuggestions, setAiSuggestions] = useState<Map<string, AiAnalysis>>(new Map());
+  // "Mark reviewed": issue codes with no AiAnalysis row at all (outside AI
+  // dispatch coverage) -- an issue with no entry in aiSuggestions is only
+  // reviewable when its code is in this set. Fixed/job-independent, per the
+  // backend's own manualOnlyIssueCodes field.
+  const [manualOnlyIssueCodes, setManualOnlyIssueCodes] = useState<Set<string>>(new Set());
   // A remediated file surviving in S3 storage — unlike aiSuggestions, this
   // isn't pruned when analyzeJob drops AiAnalysis rows for issues no longer
   // in the latest audit, so it stays true through Auto Mode's later rounds
@@ -568,11 +578,36 @@ export const PdfAuditResultsPage: React.FC = () => {
   }, [jobId]);
   const [isRetryingAutoTag, setIsRetryingAutoTag] = useState(false);
   const [isReRunningAudit, setIsReRunningAudit] = useState(false);
+  // Full comparison from the most recent manual reaudit (Re-run Audit, or
+  // VerifyManualFixesCard's Upload Fixed PDF) -- both endpoints already
+  // return this in their own response; PdfStatsCards' regressions
+  // drill-down (R02-F01) uses it when it's still fresh (see
+  // RegressionsDrilldown's own doc comment).
+  const [manualReauditDetail, setManualReauditDetail] = useState<ReauditComparisonResult | null>(null);
+  // When manualReauditDetail above was captured -- lets the drill-down tell
+  // a still-current snapshot apart from one a later reaudit has superseded,
+  // without relying on aggregate counts happening to differ (see
+  // RegressionsDrilldown's own doc comment).
+  const [manualReauditDetailCapturedAt, setManualReauditDetailCapturedAt] = useState<string | null>(null);
+  // This page instance is reused across job navigations (no key={jobId} on
+  // the route) -- without this, a manual reaudit captured for the
+  // previously-viewed job would keep being shown (and could even pass
+  // RegressionsDrilldown's freshness check) after navigating to a
+  // different job whose own history simply doesn't happen to have a later
+  // completedAt.
+  useEffect(() => {
+    setManualReauditDetail(null);
+    setManualReauditDetailCapturedAt(null);
+  }, [jobId]);
   const [showPacReport, setShowPacReport] = useState(false);
+  const [showAcrobatReport, setShowAcrobatReport] = useState(false);
+  const [showCertification, setShowCertification] = useState(false);
+  const [showAccessibleEpub, setShowAccessibleEpub] = useState(false);
   const [showApplyAllPanel, setShowApplyAllPanel] = useState(false);
   const [showApplyFailureReport, setShowApplyFailureReport] = useState(false);
   const [showHandoffNoteModal, setShowHandoffNoteModal] = useState(false);
   const [showQcNotes, setShowQcNotes] = useState(false);
+  const [showFiguresReview, setShowFiguresReview] = useState(false);
   const [flaggedStructureTagElement, setFlaggedStructureTagElement] = useState<StructureTagElement | null>(null);
   // Lifted from ApplyAllSuggestionsPanel's own mutation (via onPendingChange)
   // — the panel owns the mutation, but the live-progress SSE connection
@@ -813,7 +848,7 @@ export const PdfAuditResultsPage: React.FC = () => {
     return map;
   }, [auditResult]);
 
-  // QC brief Theme A (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md): issue.id
+  // QC brief Theme A (internal 2026-11-23 QC brief): issue.id
   // is a per-run sequential counter that can be reused by a different finding
   // on the next audit, so a suggestion keyed by the old id can be stale.
   // Defense-in-depth on top of the backend's own stale-row clearing
@@ -830,6 +865,19 @@ export const PdfAuditResultsPage: React.FC = () => {
       return suggestion;
     },
     [aiSuggestions]
+  );
+
+  // "Mark reviewed": whether an issue may be marked reviewed, read from the
+  // backend only -- never derived from applyMode/requiresManualReview here.
+  // A suggestion row carries its own canReview; an issue with no row at all
+  // (outside AI dispatch coverage) falls back to manualOnlyIssueCodes.
+  const getCanReviewForIssue = useCallback(
+    (issue: PdfAuditIssue, suggestion: AiAnalysis | undefined): boolean => {
+      if (suggestion) return suggestion.canReview === true;
+      const code = issue.ruleId || (issue as unknown as { code?: string }).code;
+      return !!code && manualOnlyIssueCodes.has(code);
+    },
+    [manualOnlyIssueCodes]
   );
 
   // Filter issues
@@ -875,13 +923,17 @@ export const PdfAuditResultsPage: React.FC = () => {
             return suggestion?.applyMode === 'apply-to-pdf' &&
               (suggestion.status === 'pending' || suggestion.status === 'approved');
           case 'guidance-only':
-            return suggestion?.applyMode === 'guidance-only';
+            // Mutually exclusive with 'reviewed' -- a reviewed guidance-only
+            // issue has moved into that bucket instead.
+            return suggestion?.applyMode === 'guidance-only' && !suggestion.reviewedAt;
           case 'applied':
             return suggestion?.status === 'applied';
           case 'rejected':
             return suggestion?.status === 'rejected';
           case 'failed':
             return suggestion?.status === 'failed';
+          case 'reviewed':
+            return !!suggestion?.reviewedAt;
           default:
             return true;
         }
@@ -943,17 +995,19 @@ export const PdfAuditResultsPage: React.FC = () => {
   // Mirrors the "fixable" definition used in the filteredIssues filter logic
   // below — keep both in sync if that logic ever changes.
   const aiActionCounts = useMemo(() => {
-    let fixable = 0, guidanceOnly = 0, applied = 0, rejected = 0, failed = 0;
+    let fixable = 0, guidanceOnly = 0, applied = 0, rejected = 0, failed = 0, reviewed = 0;
     for (const suggestion of aiSuggestions.values()) {
       if (suggestion.applyMode === 'apply-to-pdf' && (suggestion.status === 'pending' || suggestion.status === 'approved')) {
         fixable++;
       }
-      if (suggestion.applyMode === 'guidance-only') guidanceOnly++;
+      // Mutually exclusive with 'reviewed' -- see the matching filteredIssues case.
+      if (suggestion.applyMode === 'guidance-only' && !suggestion.reviewedAt) guidanceOnly++;
       if (suggestion.status === 'applied') applied++;
       if (suggestion.status === 'rejected') rejected++;
       if (suggestion.status === 'failed') failed++;
+      if (suggestion.reviewedAt) reviewed++;
     }
-    return { fixable, guidanceOnly, applied, rejected, failed };
+    return { fixable, guidanceOnly, applied, rejected, failed, reviewed };
   }, [aiSuggestions]);
 
   // Handlers
@@ -1032,9 +1086,11 @@ export const PdfAuditResultsPage: React.FC = () => {
           } | null;
           guidanceAcknowledgment?: GuidanceAcknowledgment | null;
           hasRemediatedFile?: boolean;
+          /** "Mark reviewed": fixed, job-independent list of issue codes that never get an AiAnalysis row at all. */
+          manualOnlyIssueCodes?: string[];
         };
       }>(`/pdf/${encodeURIComponent(jobId)}/ai-analysis`);
-      const { suggestions, analyzed, total, status, stats, guidanceAcknowledgment: ack, hasRemediatedFile: remediatedFileExists } = res.data.data;
+      const { suggestions, analyzed, total, status, stats, guidanceAcknowledgment: ack, hasRemediatedFile: remediatedFileExists, manualOnlyIssueCodes: manualOnlyCodes } = res.data.data;
       const map = new Map<string, AiAnalysis>();
       suggestions.forEach((s) => map.set(s.issueId, s));
       // Discard a response that is either stale (an older request resolving
@@ -1053,6 +1109,7 @@ export const PdfAuditResultsPage: React.FC = () => {
         setAiAnalysisStatus(status);
         setGuidanceAcknowledgment(ack ?? null);
         setHasRemediatedFile(remediatedFileExists ?? false);
+        setManualOnlyIssueCodes(new Set(manualOnlyCodes ?? []));
         setHasLoadedAiStatus(true);
         if (stats) setAiStats(stats);
         if (status === 'complete') {
@@ -1362,7 +1419,16 @@ export const PdfAuditResultsPage: React.FC = () => {
   // which is what the checklist's re-audit steps key off — same field
   // reauditCurrentFile's fresh-fetch below reads, just via upload instead
   // of re-auditing the current stored file).
-  const handleManualFixReaudited = useCallback(async (_result: ReauditComparisonResult) => {
+  const handleManualFixReaudited = useCallback(async (result: ReauditComparisonResult) => {
+    // Same guard as handleReRunAuditForCurrentJob's own capture -- only
+    // trust a real comparison, not a minimal/legacy success payload. Also
+    // guards against the operator having since navigated to a different
+    // job while this upload's own request was in flight (this page
+    // instance is reused across job navigations, see activeJobIdRef).
+    if (result?.comparison && jobId === activeJobIdRef.current) {
+      setManualReauditDetail(result);
+      setManualReauditDetailCapturedAt(new Date().toISOString());
+    }
     await fetchAuditResult();
     bumpHistoryRefreshTrigger();
     if (!jobId) return;
@@ -1430,7 +1496,18 @@ export const PdfAuditResultsPage: React.FC = () => {
     if (!jobId || isReRunningAudit || remediationCycleActive) return;
     setIsReRunningAudit(true);
     try {
-      await api.post(`/pdf/${encodeURIComponent(jobId)}/remediation/re-audit-current`);
+      const response = await api.post(`/pdf/${encodeURIComponent(jobId)}/remediation/re-audit-current`);
+      const result = response.data?.data as ReauditComparisonResult | undefined;
+      // Guards against a response that isn't actually a full comparison
+      // (e.g. a legacy/minimal success payload) -- RegressionsDrilldown
+      // expects a real comparison.regressions array once it trusts this.
+      // Also guards against the operator having since navigated to a
+      // different job while this request was in flight (this page
+      // instance is reused across job navigations, see activeJobIdRef).
+      if (result?.comparison && jobId === activeJobIdRef.current) {
+        setManualReauditDetail(result);
+        setManualReauditDetailCapturedAt(new Date().toISOString());
+      }
       toast.success('Audit re-run complete');
       await fetchAuditResult();
       await fetchJobFlags();
@@ -1509,6 +1586,30 @@ export const PdfAuditResultsPage: React.FC = () => {
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  };
+
+  const [isDownloadingHistory, setIsDownloadingHistory] = useState(false);
+  const handleDownloadRemediationHistory = async () => {
+    if (!jobId) return;
+    setIsDownloadingHistory(true);
+    try {
+      const result = await refetchRemediationHistory();
+      if (result.error) throw result.error;
+      const blob = new Blob([JSON.stringify(result.data ?? [], null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${jobId}-remediation-history.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success('Download started');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setIsDownloadingHistory(false);
+    }
   };
 
   const handleReturnToUpload = () => {
@@ -1702,6 +1803,12 @@ export const PdfAuditResultsPage: React.FC = () => {
                 <FileText className="h-7 w-7 text-primary-600" />
                 <div>
                   <h1 className="text-2xl font-bold text-gray-900">{auditResult.fileName}</h1>
+                  {jobId && (
+                    <div className="flex items-center gap-1.5 mt-0.5" data-testid="job-id">
+                      <span className="text-xs font-mono text-gray-500">Job ID: {jobId}</span>
+                      <CopyJobIdButton jobId={jobId} />
+                    </div>
+                  )}
                   <p className="text-sm text-gray-600 mt-1">
                     {auditResult.pageCount} pages • {Math.round(auditResult.fileSize / 1024)} KB
                     {auditResult.metadata?.pdfVersion && ` • PDF ${auditResult.metadata.pdfVersion}`}
@@ -1762,6 +1869,16 @@ export const PdfAuditResultsPage: React.FC = () => {
               <Download className="h-4 w-4 mr-1" />
               Download Report
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleDownloadRemediationHistory}
+              disabled={isDownloadingHistory}
+            >
+              {isDownloadingHistory
+                ? <><Loader2 className="h-4 w-4 mr-1 animate-spin" />Downloading…</>
+                : <><Download className="h-4 w-4 mr-1" />Download remediation history (JSON)</>}
+            </Button>
             {(hasRemediatedFile || Array.from(aiSuggestions.values()).some(s => s.status === 'applied')) && (
               <Button
                 variant="outline"
@@ -1801,7 +1918,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                 variant="primary"
                 size="sm"
                 onClick={() => startAutoMode.mutate(undefined, {
-                  onError: (err) => toast.error(getErrorMessage(err)),
+                  onError: (err) => toast.error(autoModeStartErrorMessage(err)),
                 })}
                 disabled={
                   startAutoMode.isPending ||
@@ -1905,7 +2022,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                 </div>
                 <AutoModeStartControl
                   onStart={(overrides) => startAutoMode.mutate(overrides, {
-                    onError: (err) => toast.error(getErrorMessage(err)),
+                    onError: (err) => toast.error(autoModeStartErrorMessage(err)),
                   })}
                   isPending={startAutoMode.isPending}
                   disabled={remediationCycleActive || autoModeStatusQuery.data?.autoStatus === 'running'}
@@ -1941,6 +2058,30 @@ export const PdfAuditResultsPage: React.FC = () => {
               <FileText className="h-4 w-4 mr-1" />
               PAC Report
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowAcrobatReport(true)}
+            >
+              <FileText className="h-4 w-4 mr-1" />
+              Acrobat Report
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowCertification(true)}
+            >
+              <ShieldCheck className="h-4 w-4 mr-1" />
+              Certification
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowAccessibleEpub(true)}
+            >
+              <BookOpen className="h-4 w-4 mr-1" />
+              Accessible EPUB
+            </Button>
           </div>
 
         </div>
@@ -1960,6 +2101,10 @@ export const PdfAuditResultsPage: React.FC = () => {
         onRetryAutoTag={handleRetryAutoTag}
         isRetryingAutoTag={isRetryingAutoTag}
         jobId={jobId!}
+        rounds={autoModeRoundHistoryQuery.data ?? []}
+        remediationHistory={remediationHistoryQuery.data ?? []}
+        manualReauditDetail={manualReauditDetail}
+        manualReauditDetailCapturedAt={manualReauditDetailCapturedAt}
       />
 
       {auditResult.jobOptions && <JobOptionsCard jobOptions={auditResult.jobOptions} />}
@@ -2146,6 +2291,15 @@ export const PdfAuditResultsPage: React.FC = () => {
                 >
                   {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                 </button>
+                <button
+                  type="button"
+                  title="Figure Alt-Text Review — see and correct alt text Auto Mode already applied"
+                  aria-label="Figure alt-text review"
+                  onClick={() => setShowFiguresReview(true)}
+                  className="p-1.5 rounded transition-colors text-gray-500 hover:text-gray-800 hover:bg-gray-100"
+                >
+                  <ImageIcon className="h-4 w-4" />
+                </button>
                 {jobSettingsQuery.data?.fullQC.effective && (
                   <button
                     type="button"
@@ -2292,6 +2446,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                   ['all', 'All', aiSuggestions.size],
                   ['fixable', 'Fixable now', aiActionCounts.fixable],
                   ['guidance-only', 'Guidance only', aiActionCounts.guidanceOnly],
+                  ['reviewed', 'Reviewed', aiActionCounts.reviewed],
                   ['applied', 'Applied', aiActionCounts.applied],
                   ['rejected', 'Rejected', aiActionCounts.rejected],
                   ['failed', 'Failed', aiActionCounts.failed],
@@ -2438,6 +2593,7 @@ export const PdfAuditResultsPage: React.FC = () => {
                     showMatterhorn={true}
                     pageLabels={auditResult.metadata?.pageLabels}
                     aiSuggestion={getSuggestionForIssue(issue)}
+                    canReview={getCanReviewForIssue(issue, getSuggestionForIssue(issue))}
                     issueNumber={issueNumberMap.get(issue.id)}
                     onClick={() => handleIssueSelect(issue)}
                     recordApplied={recordApplied}
@@ -2493,6 +2649,26 @@ export const PdfAuditResultsPage: React.FC = () => {
         isOwner={auditResult?.isOwner ?? false}
       />
 
+      <AcrobatReportModal
+        isOpen={showAcrobatReport}
+        onClose={() => setShowAcrobatReport(false)}
+        jobId={jobId!}
+      />
+
+      <CertificationModal
+        isOpen={showCertification}
+        onClose={() => setShowCertification(false)}
+        jobId={jobId!}
+        onOpenAcrobatReport={() => { setShowCertification(false); setShowAcrobatReport(true); }}
+        onOpenPacReport={() => { setShowCertification(false); setShowPacReport(true); }}
+      />
+
+      <AccessibleEpubModal
+        isOpen={showAccessibleEpub}
+        onClose={() => setShowAccessibleEpub(false)}
+        jobId={jobId!}
+      />
+
       <ApplyFailureReportModal
         isOpen={showApplyFailureReport}
         onClose={() => setShowApplyFailureReport(false)}
@@ -2509,6 +2685,15 @@ export const PdfAuditResultsPage: React.FC = () => {
         isOpen={showQcNotes}
         onClose={() => setShowQcNotes(false)}
         jobId={jobId!}
+      />
+
+      <FiguresReviewModal
+        isOpen={showFiguresReview}
+        onClose={() => setShowFiguresReview(false)}
+        jobId={jobId!}
+        pdfUrl={pdfUrl}
+        disabled={remediationCycleActive}
+        disabledMessage={remediationCycleActive ? remediationCycleSourceMessage(remediationCycleActiveSource) : undefined}
       />
 
       <FeedbackModal

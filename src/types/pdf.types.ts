@@ -120,7 +120,7 @@ export interface PdfAuditIssue {
    * on the next audit). Computed server-side by buildIssueFingerprint and
    * matched against AiAnalysis.issueFingerprint so a suggestion is only
    * shown for the issue it actually belongs to -- see QC brief Theme A
-   * (docs/qc/2026-11-23-ninja-qc-karsaklian-brief.md).
+   * (internal 2026-11-23 QC brief).
    */
   fingerprint?: string;
   /** Recommended remediation action */
@@ -139,6 +139,15 @@ export interface PdfAuditIssue {
     pageWidth?: number;
     pageHeight?: number;
   };
+  /**
+   * Set on checks that flag a best-practice gap rather than a scored
+   * accessibility failure (e.g. a text-only cross-reference with no
+   * underlying Link annotation) -- true out of Matterhorn/WCAG's own
+   * conformance requirements, so it's excluded from severity counts and
+   * shown under its own "Best practice (not scored)" label instead.
+   * Absent/false on every other issue.
+   */
+  advisory?: boolean;
 }
 
 /**

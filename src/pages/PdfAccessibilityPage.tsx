@@ -7,6 +7,7 @@ import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { Checkbox } from '@/components/ui/Checkbox';
 import { DocumentUploader } from '@/components/epub/EPUBUploader';
 import { validateJobId } from '@/utils/validation';
+import { normalizeIsbn13 } from '@/utils/isbn';
 import { useAuthStore } from '@/stores/auth.store';
 import { useTeamExecutives } from '@/hooks/useTeamExecutives';
 import type { TeamExecutive } from '@/services/team.service';
@@ -33,6 +34,15 @@ export const PdfAccessibilityPage: React.FC = () => {
   // gates visibility of the page-by-page "Review structure tags" mode on
   // this file's Audit Results page.
   const [fullQC, setFullQC] = useState(false);
+  // EPUB-from-certified-PDF: same "checking only ever opts in" contract.
+  // Can also be switched on later from the job's Settings menu.
+  const [produceAccessibleEpub, setProduceAccessibleEpub] = useState(false);
+  // Optional here (it can be added later in Settings); a typo blocks the
+  // upload rather than being refused after the whole file was sent.
+  const [epubIsbn, setEpubIsbn] = useState('');
+  const epubIsbnTrimmed = produceAccessibleEpub ? epubIsbn.trim() : '';
+  const epubIsbnNormalized = epubIsbnTrimmed ? normalizeIsbn13(epubIsbnTrimmed) : null;
+  const epubIsbnInvalid = epubIsbnTrimmed !== '' && epubIsbnNormalized === null;
 
   // A Team Leader can lead more than one team, so each entry carries its
   // own teamName -- group so the dropdown can label unambiguously which
@@ -172,6 +182,43 @@ export const PdfAccessibilityPage: React.FC = () => {
               Full QC (page-by-page structure-tag review, for this file)
             </span>
           </div>
+          <div className="flex items-center gap-1.5 text-sm text-gray-700 select-none">
+            <Checkbox
+              checked={produceAccessibleEpub}
+              onChange={setProduceAccessibleEpub}
+              aria-label="Also produce accessible EPUB"
+            />
+            <span
+              className="cursor-pointer"
+              onClick={() => setProduceAccessibleEpub((v) => !v)}
+              title="Once this PDF is remediated and certified, build an accessible EPUB from it as a linked EPUB job. Can also be switched on later from the job's Settings menu. Leave unchecked to use your tenant's own default instead."
+            >
+              Also produce accessible EPUB (built from the certified PDF)
+            </span>
+          </div>
+          {produceAccessibleEpub && (
+            <div className="pl-6">
+              <label htmlFor="pdf-epub-isbn" className="block text-sm font-medium text-gray-700 mb-1">
+                EPUB ISBN <span className="font-normal text-gray-500">(optional, can be added later)</span>
+              </label>
+              <input
+                id="pdf-epub-isbn"
+                type="text"
+                inputMode="numeric"
+                value={epubIsbn}
+                onChange={(e) => setEpubIsbn(e.target.value)}
+                placeholder="978…"
+                aria-invalid={epubIsbnInvalid}
+                aria-describedby="pdf-epub-isbn-help"
+                className="w-full max-w-xs rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900"
+              />
+              <p id="pdf-epub-isbn-help" className={`mt-1 text-xs ${epubIsbnInvalid ? 'text-red-600' : 'text-gray-500'}`}>
+                {epubIsbnInvalid
+                  ? 'Not a valid ISBN-13 (978/979 prefix, correct check digit).'
+                  : 'The EPUB edition’s own ISBN from the publisher, not the print or PDF ISBN.'}
+              </p>
+            </div>
+          )}
           <DocumentUploader
             onUploadComplete={handleUploadComplete}
             onJobCreated={handleJobCreated}
@@ -187,6 +234,9 @@ export const PdfAccessibilityPage: React.FC = () => {
             fullAutoMode={fullAutoMode || undefined}
             autoEscalateOnStall={autoEscalateOnStall || undefined}
             fullQC={fullQC || undefined}
+            produceAccessibleEpub={produceAccessibleEpub || undefined}
+            epubIsbn={epubIsbnNormalized ?? undefined}
+            uploadBlockedReason={epubIsbnInvalid ? 'Fix the EPUB ISBN (or clear it) to upload.' : undefined}
           />
         </CardContent>
       </Card>

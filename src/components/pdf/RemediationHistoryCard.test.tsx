@@ -87,6 +87,49 @@ describe('RemediationHistoryCard', () => {
     expect(screen.getByText('PDF locked')).toBeInTheDocument();
   });
 
+  it('labels auto_loop_summary/extra_round_new_figures/figures_left_without_alt, and shows their errorMessage even though they log as "completed"', async () => {
+    const autoLoopEvents: RemediationHistoryRun[] = [
+      {
+        cycleNumber: 1,
+        events: [
+          {
+            action: 'extra_round_new_figures',
+            source: 'auto_loop',
+            status: 'completed',
+            errorMessage: "2 Figure(s) created by round 3 have no alt text; one more drafting round instead of stopping 'stalled' (fig-1, fig-2)",
+            startedAt: '2026-08-01T10:00:00Z',
+          },
+          {
+            action: 'figures_left_without_alt',
+            source: 'auto_loop',
+            status: 'completed',
+            errorMessage: "1 Figure(s) created by round 4 have no alt text and were not drafted before the run stopped (round_limit): fig-3",
+            startedAt: '2026-08-01T10:05:00Z',
+          },
+          {
+            action: 'auto_loop_summary',
+            source: 'auto_loop',
+            status: 'completed',
+            errorMessage: '4 round(s), $1.2500 spent, stopped: round_limit',
+            startedAt: '2026-08-01T09:59:00Z',
+          },
+        ],
+      },
+    ];
+    mockService.getRemediationHistory.mockResolvedValueOnce(autoLoopEvents);
+    renderCard();
+
+    await waitFor(() => expect(screen.getByText('Extra Round (New Figures)')).toBeInTheDocument());
+    expect(screen.getByText('Figures Left Without Alt Text')).toBeInTheDocument();
+    expect(screen.getByText('Run Summary')).toBeInTheDocument();
+
+    // All "completed", yet each one's whole explanation lives in
+    // errorMessage -- the old status === 'failed' gate would have hidden it.
+    expect(screen.getByText(/one more drafting round instead of stopping 'stalled'/)).toBeInTheDocument();
+    expect(screen.getByText(/were not drafted before the run stopped/)).toBeInTheDocument();
+    expect(screen.getByText('4 round(s), $1.2500 spent, stopped: round_limit')).toBeInTheDocument();
+  });
+
   it('regression: refetches when remediationCycleInProgress flips true -> false (a cycle just completed), not on every render', async () => {
     mockService.getRemediationHistory.mockResolvedValue(oneRun);
     const { rerender } = render(<RemediationHistoryCard jobId="job-123" remediationCycleInProgress={true} />);

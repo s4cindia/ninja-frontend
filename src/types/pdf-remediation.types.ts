@@ -276,8 +276,42 @@ export interface Issue {
   location?: string;
 }
 
+/**
+ * One regression's page-level detail (R02-F01) -- the item shape proposed
+ * for RemediationCycleEvent.regressionDetailsJson below.
+ */
+export interface RegressionDetailItem {
+  code: string;
+  matterhornCheckpoint?: string | null;
+  page?: number | null;
+  message: string;
+  /** Reappeared from an earlier round of this run vs. newly exposed once earlier fixes landed -- same split as trueRegressionsByCode/newlyRevealedByCode. */
+  kind: 'true_regression' | 'newly_revealed';
+  before?: { message: string; page?: number | null } | null;
+}
+
+/**
+ * Page-level detail behind regressionsByCode/trueRegressionsByCode/
+ * newlyRevealedByCode on RemediationHistoryEvent below (R02-F01) -- same
+ * capped/truncated convention as apply_fixes's own applyErrorsJson. Only
+ * ever populated on a 'reaudit' event, and only once the backend ships it;
+ * undefined/null on every row recorded before then, so callers must fall
+ * back to the byCode tallies.
+ */
+export interface RegressionDetails {
+  regressions: RegressionDetailItem[];
+  totalRegressions: number;
+  truncated: boolean;
+}
+
 /** What kind of action a remediation-history event records. */
-export type RemediationHistoryAction = 'apply_fixes' | 'reaudit' | 'ai_analysis';
+export type RemediationHistoryAction =
+  | 'apply_fixes'
+  | 'reaudit'
+  | 'ai_analysis'
+  | 'auto_loop_summary'
+  | 'extra_round_new_figures'
+  | 'figures_left_without_alt';
 
 /**
  * Same source values as the remediation-cycle lock (RemediationCycleSource in
@@ -319,6 +353,21 @@ export interface RemediationHistoryEvent {
    * own doc comment (RemediationCycleEvent.resolvedByCode/regressionsByCode). */
   resolvedByCode?: Record<string, number> | null;
   regressionsByCode?: Record<string, number> | null;
+  /**
+   * Split of regressionCount/regressionsByCode above into issues that
+   * reappeared from an earlier round of THIS run (trueRegressionCount/
+   * trueRegressionsByCode) vs. new problems exposed once earlier fixes
+   * landed (newlyRevealedCount/newlyRevealedByCode). Only ever populated
+   * on a 'reaudit' event; null on rows recorded before this split existed
+   * -- see the backend Prisma field's own doc comment
+   * (RemediationCycleEvent.trueRegressionCount and friends).
+   */
+  trueRegressionCount?: number | null;
+  newlyRevealedCount?: number | null;
+  trueRegressionsByCode?: Record<string, number> | null;
+  newlyRevealedByCode?: Record<string, number> | null;
+  /** See RegressionDetails' own doc comment above. */
+  regressionDetailsJson?: RegressionDetails | null;
 }
 
 /**

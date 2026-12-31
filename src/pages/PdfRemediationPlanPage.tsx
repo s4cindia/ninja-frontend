@@ -28,6 +28,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Breadcrumbs } from '@/components/ui/Breadcrumbs';
 import { useRemediationPlan } from '@/hooks/usePdfRemediation';
 import { pdfRemediationService } from '@/services/pdf-remediation.service';
+import { isAutoModeLockHeldError, ANOTHER_FIX_RUNNING_MESSAGE } from '@/services/api';
 import { QuickFixModal } from '@/components/pdf/QuickFixModal';
 import { AutoFixButton } from '@/components/pdf/AutoFixButton';
 import { ReauditButton } from '@/components/pdf/ReauditButton';
@@ -123,22 +124,27 @@ export const PdfRemediationPlanPage: React.FC = () => {
       }
     } catch (err) {
       console.error('Auto-fix error:', err);
-      const error = err as {
-        response?: {
-          data?: {
-            error?: { message?: string; code?: string }
-          }
+
+      if (isAutoModeLockHeldError(err)) {
+        toast.error(ANOTHER_FIX_RUNNING_MESSAGE, { id: toastId });
+      } else {
+        const error = err as {
+          response?: {
+            data?: {
+              error?: { message?: string; code?: string }
+            }
+          };
+          message?: string;
         };
-        message?: string;
-      };
-      console.error('Error response:', error.response?.data);
+        console.error('Error response:', error.response?.data);
 
-      // Extract error message from backend response
-      const errorData = error.response?.data?.error;
-      const message = errorData?.message || error.message || 'Failed to run auto-remediation';
-      const errorCode = errorData?.code;
+        // Extract error message from backend response
+        const errorData = error.response?.data?.error;
+        const message = errorData?.message || error.message || 'Failed to run auto-remediation';
+        const errorCode = errorData?.code;
 
-      toast.error(`${message}${errorCode ? ` (${errorCode})` : ''}`, { id: toastId });
+        toast.error(`${message}${errorCode ? ` (${errorCode})` : ''}`, { id: toastId });
+      }
     } finally {
       setIsAutoFixing(false);
     }

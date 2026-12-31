@@ -10,7 +10,7 @@
  *       { key: 'title', label: 'Title' },
  *       { key: 'pages', label: 'Total Pages', format: (v) => String(v) },
  *     ],
- *     rows: [{ title: 'Aulakh', pages: 295 }, ...],
+ *     rows: [{ title: 'X10', pages: 295 }, ...],
  *     filename: 'export.csv',
  *   });
  */
