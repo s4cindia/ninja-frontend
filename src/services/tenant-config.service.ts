@@ -87,6 +87,15 @@ export interface ReportsConfig {
  */
 export interface AiRemediationConfig {
   altTextMode: 'apply-to-pdf' | 'guidance-only';
+  /**
+   * Which AI alt-text drafts are applied without a person: OFF applies
+   * every draft not held for another reason (the behaviour before this
+   * setting); HIGH applies drafts at 90% confidence or more, HIGH_MEDIUM
+   * at 70% or more, and NEVER holds every AI draft. A held draft opens a
+   * "Low confidence" review. Rule-based drafts are not affected. Absent
+   * on older backends, where it reads as OFF.
+   */
+  altTextAutoApplyThreshold?: AltTextAutoApplyThreshold;
   colorContrastMode: 'guidance-only' | 'disabled' | 'apply-to-pdf';
   linkTextMode: 'guidance-only' | 'disabled' | 'apply-to-pdf';
   bookmarkMode: 'guidance-only' | 'disabled' | 'apply-to-pdf';
@@ -148,6 +157,9 @@ export interface AiRemediationConfig {
   /** Optional a11y:certifierCredential for released EPUBs. */
   epubCertifierCredential?: string | null;
 }
+
+/** The tenant's alt-text auto-apply threshold (ninja-backend aiRemediation.altTextAutoApplyThreshold). */
+export type AltTextAutoApplyThreshold = 'OFF' | 'HIGH' | 'HIGH_MEDIUM' | 'NEVER';
 
 /**
  * Complete workflow configuration.
@@ -296,7 +308,7 @@ class TenantConfigService {
       // Matches the backend's own DEFAULT_AI_REMEDIATION_CONFIG for these
       // five fields, so a 403 (non-admin) or network failure still renders
       // something sensible rather than leaving the section blank.
-      return { altTextMode: 'apply-to-pdf', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', linkAutoUri: false, linkAutoPlacement: false, fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true };
+      return { altTextMode: 'apply-to-pdf', altTextAutoApplyThreshold: 'OFF', colorContrastMode: 'guidance-only', linkTextMode: 'guidance-only', bookmarkMode: 'guidance-only', linkAutoUri: false, linkAutoPlacement: false, fullAutoModeDefault: false, autoEscalateOnStallDefault: false, fullQCDefault: false, epubFromPdfDefault: false, epubTlReleaseRequired: true };
     }
   }
 

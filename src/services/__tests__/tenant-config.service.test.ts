@@ -469,6 +469,7 @@ describe('TenantConfigService', () => {
 
       expect(config).toEqual({
         altTextMode: 'apply-to-pdf',
+        altTextAutoApplyThreshold: 'OFF',
         colorContrastMode: 'guidance-only',
         linkTextMode: 'guidance-only',
         bookmarkMode: 'guidance-only',
