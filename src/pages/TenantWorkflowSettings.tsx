@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { Button } from '../components/ui/Button';
-import { tenantConfigService, WorkflowConfig, ExplanationSource, Axes4Config, AiRemediationConfig, ComplianceConfig } from '../services/tenant-config.service';
+import { tenantConfigService, WorkflowConfig, ExplanationSource, Axes4Config, AiRemediationConfig, AltTextAutoApplyThreshold, ComplianceConfig } from '../services/tenant-config.service';
 import { Loader2, Save, X } from 'lucide-react';
 import { useAuthStore } from '@/stores/auth.store';
 
@@ -40,6 +40,7 @@ export const TenantWorkflowSettings: React.FC = () => {
   // checkboxes, Auto Remediation's own popover) on PdfAuditResultsPage.
   const [aiRemediationConfig, setAiRemediationConfig] = useState<AiRemediationConfig | null>(null);
   const [altTextMode, setAltTextMode] = useState<AiRemediationConfig['altTextMode']>('apply-to-pdf');
+  const [altTextAutoApplyThreshold, setAltTextAutoApplyThreshold] = useState<AltTextAutoApplyThreshold>('OFF');
   const [colorContrastMode, setColorContrastMode] = useState<AiRemediationConfig['colorContrastMode']>('guidance-only');
   const [linkTextMode, setLinkTextMode] = useState<AiRemediationConfig['linkTextMode']>('guidance-only');
   const [bookmarkMode, setBookmarkMode] = useState<AiRemediationConfig['bookmarkMode']>('guidance-only');
@@ -98,6 +99,7 @@ export const TenantWorkflowSettings: React.FC = () => {
       setAxes4Enabled(currentAxes4Config.enabled);
       setAiRemediationConfig(currentAiRemediationConfig);
       setAltTextMode(currentAiRemediationConfig.altTextMode);
+      setAltTextAutoApplyThreshold(currentAiRemediationConfig.altTextAutoApplyThreshold ?? 'OFF');
       setColorContrastMode(currentAiRemediationConfig.colorContrastMode);
       setLinkTextMode(currentAiRemediationConfig.linkTextMode);
       setBookmarkMode(currentAiRemediationConfig.bookmarkMode);
@@ -231,9 +233,10 @@ export const TenantWorkflowSettings: React.FC = () => {
   const handleSaveAiRemediationConfig = async () => {
     try {
       setSavingAiRemediation(true);
-      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, colorContrastMode, linkTextMode, bookmarkMode, linkAutoUri, linkAutoPlacement, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault, epubFromPdfDefault, epubTlReleaseRequired, epubCertifyingOrganisation: epubCertifyingOrganisation.trim() || null, epubCertifierCredential: epubCertifierCredential.trim() || null });
+      const updated = await tenantConfigService.updateAiRemediationConfig({ altTextMode, altTextAutoApplyThreshold, colorContrastMode, linkTextMode, bookmarkMode, linkAutoUri, linkAutoPlacement, fullAutoModeDefault, autoEscalateOnStallDefault, fullQCDefault, epubFromPdfDefault, epubTlReleaseRequired, epubCertifyingOrganisation: epubCertifyingOrganisation.trim() || null, epubCertifierCredential: epubCertifierCredential.trim() || null });
       setAiRemediationConfig(updated);
       setAltTextMode(updated.altTextMode);
+      setAltTextAutoApplyThreshold(updated.altTextAutoApplyThreshold ?? 'OFF');
       setColorContrastMode(updated.colorContrastMode);
       setLinkTextMode(updated.linkTextMode);
       setBookmarkMode(updated.bookmarkMode);
@@ -756,6 +759,31 @@ export const TenantWorkflowSettings: React.FC = () => {
         </div>
 
         <div>
+          <label htmlFor="altTextAutoApplyThreshold" className="block text-sm font-medium text-gray-700 mb-1">
+            Auto-apply AI alt text
+          </label>
+          <p id="altTextAutoApplyThresholdHelp" className="text-xs text-gray-500 mb-2">
+            Which AI-drafted alt text is written into the PDF without a person checking it first. A draft
+            below the level you choose is held for review as &ldquo;Low confidence&rdquo;. Drafts already
+            held for another reason stay held, and rule-based alt text is not affected. Applies when
+            Alt text is set to Generate AI alt text.
+          </p>
+          <select
+            id="altTextAutoApplyThreshold"
+            aria-describedby="altTextAutoApplyThresholdHelp"
+            value={altTextAutoApplyThreshold}
+            disabled={!isAdmin || savingAiRemediation}
+            onChange={(e) => setAltTextAutoApplyThreshold(e.target.value as AltTextAutoApplyThreshold)}
+            className="w-full max-w-sm px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <option value="OFF">Off — apply all drafts not held for another reason</option>
+            <option value="HIGH">High only — 90% confidence or more</option>
+            <option value="HIGH_MEDIUM">High and medium — 70% confidence or more</option>
+            <option value="NEVER">Never — hold every AI draft for review</option>
+          </select>
+        </div>
+
+        <div>
           <label htmlFor="colorContrastMode" className="block text-sm font-medium text-gray-700 mb-1">
             Color contrast
           </label>
@@ -1023,6 +1051,7 @@ export const TenantWorkflowSettings: React.FC = () => {
               disabled={
                 savingAiRemediation ||
                 (altTextMode === (aiRemediationConfig?.altTextMode ?? 'apply-to-pdf') &&
+                  altTextAutoApplyThreshold === (aiRemediationConfig?.altTextAutoApplyThreshold ?? 'OFF') &&
                   colorContrastMode === (aiRemediationConfig?.colorContrastMode ?? 'guidance-only') &&
                   linkTextMode === (aiRemediationConfig?.linkTextMode ?? 'guidance-only') &&
                   bookmarkMode === (aiRemediationConfig?.bookmarkMode ?? 'guidance-only') &&

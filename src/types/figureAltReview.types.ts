@@ -36,6 +36,7 @@ export type AltTextReviewCause =
   | 'CREDIT_ONLY'
   | 'PATH_ONLY'
   | 'NESTED_ARTIFACT_DRAWING'
+  | 'LOW_CONFIDENCE'
   | 'OTHER';
 
 /** 'kept'/'dismissed' come from the decision endpoint; 'applied'/'edited'
@@ -79,6 +80,7 @@ export const REVIEW_CAUSE_LABELS: Record<AltTextReviewCause, string> = {
   CREDIT_ONLY: 'Only a credit line was found',
   PATH_ONLY: 'Drawn shapes only, no image',
   NESTED_ARTIFACT_DRAWING: 'Drawing sits inside an artifact',
+  LOW_CONFIDENCE: 'Low confidence',
   OTHER: 'Held for review',
 };
 
