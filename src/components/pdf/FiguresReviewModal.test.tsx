@@ -617,6 +617,18 @@ describe('FiguresReviewModal alt-text reviews (D7)', () => {
     });
   });
 
+  it('shows an improvement held as Low confidence with its AI replacement, and Edit draft copies it', async () => {
+    await showReviews([pendingFigure({
+      draftShortAlt: 'Synthetic replacement draft', review: openReview({ cause: 'LOW_CONFIDENCE' }),
+    })]);
+    expect(screen.getAllByText('Low confidence').length).toBeGreaterThan(0);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Edit draft' }));
+    expect(screen.getByLabelText('Short alt text')).toHaveValue('Synthetic replacement draft');
+    const inPdfNow = screen.getByText('In the PDF now').parentElement!;
+    expect(within(inPdfNow).getByText('Synthetic alt in the PDF')).toBeInTheDocument();
+  });
+
   it('disables Edit draft when no draft is stored', async () => {
     await showReviews([pendingFigure({ draftShortAlt: null })]);
     expect(screen.getByRole('button', { name: 'Edit draft' })).toBeDisabled();
