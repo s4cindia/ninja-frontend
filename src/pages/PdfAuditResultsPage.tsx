@@ -62,6 +62,7 @@ import {
 import { useAuthStore } from '@/stores/auth.store';
 import { tenantConfigService } from '@/services/tenant-config.service';
 import { JobSettingsMenu } from '@/components/pdf/JobSettingsMenu';
+import { JobOptionsCard } from '@/components/pdf/JobOptionsCard';
 import { isMatterhornIssue, getMatterhornCheckpoint } from '@/utils/matterhorn';
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -1960,6 +1961,8 @@ export const PdfAuditResultsPage: React.FC = () => {
         isRetryingAutoTag={isRetryingAutoTag}
         jobId={jobId!}
       />
+
+      {auditResult.jobOptions && <JobOptionsCard jobOptions={auditResult.jobOptions} />}
 
       {autoModeStatusQuery.data && autoModeStatusQuery.data.autoStatus !== null && (
         <AutoModeStatusCard
