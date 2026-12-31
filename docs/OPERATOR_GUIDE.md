@@ -439,7 +439,7 @@ A real rendered view of the actual page, not a placeholder.
 
 A held item's card offers:
 - **Keep short alt** — keep the existing short alt text as-is; a deliberate "the current description is good enough" decision, not an acceptance of a gap.
-- **Approve & apply** — approve the AI-drafted suggestion (e.g. a long description) and write it in.
+- **Approve & apply long description** — approve the AI-drafted long description and write it in.
 - **Dismiss** — decline it; the gap is accepted, not resolved.
 - **Mark reviewed** — opens a dialog asking for a **Decision** (**Resolved** — fixed manually outside Ninja, e.g. in Acrobat Pro — or **Acknowledged** — reviewed and accepted as-is, no further action planned) plus a required reason. **Undo review** reverses this and reopens the item.
 
@@ -447,7 +447,11 @@ If a figure's alt text is shared across more than one placement on the page (a m
 
 `ALT-TEXT-REVIEW-PENDING` clears for a figure as soon as a decision is recorded (at the next audit), and disappears from the job's report entirely once every held figure — including every panel of every group — has one.
 
-> The decisions above (Keep short alt, Approve & apply, Mark reviewed/Undo review) are made on each held item's own card, where it appears in the issue list. The separate **Figures** toolbar button (next to Review structure tags/QC Notes) is a different tool: a per-figure editor for the short alt and long description text themselves, with a "Needs attention"/"All" filter — useful for touching up wording, but it doesn't hold the Keep/Approve/Dismiss/Mark reviewed decisions described above.
+A held item's pending review can be decided from either of two places, and either one clears it (at the next audit, same as above):
+- **From the issue card itself**, where it appears in the issue list, using the buttons already described: **Keep short alt**, **Approve & apply long description**, **Dismiss**, or **Mark reviewed**/**Undo review**.
+- **From the Figures toolbar button** (next to Review structure tags/QC Notes), on that figure's own row, while its review is open — its **Alt-text review** panel shows what's currently in the PDF next to the held draft, with **Keep current alt** (keep the PDF's current alt text as the decision), **Apply draft** (write the held draft — short alt and long description together — exactly as stored), and **Edit draft** (copy that draft into the short-alt/long-description boxes below so you can change it first). Either typing your own text or starting from **Edit draft**, click **Edit and apply** to save your edit and decide the review in the same action. Outside an open review, those same per-figure boxes are a plain editor for wording touch-ups — filtered by **Needs attention** / **Waiting for review** / **All** — and don't decide anything by themselves.
+
+Figures that were re-tagged, merged, or removed after their review opened show up separately in that same Figures modal, under the **Waiting for review** filter's own "Reviews for figures no longer in the PDF" list, each with its own **Dismiss** button. **Don't use Dismiss on orphaned reviews; report them to the Ninja engineering lead.** (Known issue with shared Figures.)
 
 **Bulk Apply Fixes (N)** → **Apply All Approved** dialog: shows scope ("Apply N suggestions... X approved, Y awaiting review"), a **"Also include N suggestions awaiting review"** checkbox (skips the pending-review step too), Confirm/Cancel, and a results screen reporting success/failure counts (auto-closes, longer delay if there were failures so you have time to read them). This also triggers an automatic post-fix verification re-audit.
 
