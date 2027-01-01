@@ -33,7 +33,13 @@ import { getErrorMessage } from '@/services/api';
 import { apiErrorOf, type EpubMetadataState } from '@/services/epub-from-pdf.service';
 import { EPUB_METADATA_KEY, useEpubMetadata } from '@/hooks/useEpubMetadata';
 import { normalizeIsbn13 } from '@/utils/isbn';
-import type { JobSettingOverride, UpdateJobEpubSettingsBody } from '@/types/pdfAutoMode.types';
+import type {
+  AltTextAutoApplyThreshold,
+  AltTextReconcileSummary,
+  AltTextThresholdOverride,
+  JobSettingOverride,
+  UpdateJobEpubSettingsBody,
+} from '@/types/pdfAutoMode.types';
 
 interface JobSettingsMenuProps {
   jobId?: string;
@@ -41,6 +47,17 @@ interface JobSettingsMenuProps {
   generateAcrPending: boolean;
   generateAcrDisabled?: boolean;
   generateAcrDisabledTitle?: string;
+  /**
+   * Called after a threshold save whose altTextReconcile actually held or
+   * released a draft, and wasn't deferred to a running Auto Mode's next
+   * round. The issue cards and AI-action counts on the audit page come from
+   * a separate /ai-analysis fetch (fetchAiSuggestions), not this menu's own
+   * jobSettingsQuery cache -- without this, a draft that just got
+   * auto-applied (or just got held back) wouldn't show up there until some
+   * unrelated refetch. Omitted when held and released are both 0: nothing
+   * actually changed for any draft, so there's nothing to re-fetch.
+   */
+  onAltTextReconciled?: () => void;
 }
 
 type OverrideSelectValue = 'inherit' | 'on' | 'off';
@@ -86,6 +103,78 @@ function OverrideRow({
       </select>
     </div>
   );
+}
+
+/** Same four option labels as TenantWorkflowSettings.tsx's own threshold select,
+ * so the tenant-wide and per-job controls read identically. */
+const THRESHOLD_OPTION_LABELS: Record<AltTextAutoApplyThreshold, string> = {
+  OFF: 'Off — apply all drafts not held for another reason',
+  HIGH: 'High only — 90% confidence or more',
+  HIGH_MEDIUM: 'High and medium — 70% confidence or more',
+  NEVER: 'Never — hold every AI draft for review',
+};
+
+/** Short form of the same four labels, for the "Use tenant default (...)"
+ * parenthetical -- same concise style as OverrideRow's "Use tenant default (On)". */
+const THRESHOLD_SHORT_LABELS: Record<AltTextAutoApplyThreshold, string> = {
+  OFF: 'Off',
+  HIGH: 'High only',
+  HIGH_MEDIUM: 'High and medium',
+  NEVER: 'Never',
+};
+
+type ThresholdSelectValue = 'inherit' | AltTextAutoApplyThreshold;
+
+/**
+ * The per-job alt-text auto-apply threshold override -- same
+ * override/tenantDefault/effective pattern as OverrideRow above, extended
+ * from a boolean to the four-option enum plus "inherit". OFF is its own
+ * explicit option here, never folded into "Use tenant default" (the
+ * backend's contract: OFF is an explicit override, not the same as inherit).
+ */
+function ThresholdOverrideRow({
+  id,
+  setting,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  setting: AltTextThresholdOverride;
+  disabled: boolean;
+  onChange: (value: AltTextAutoApplyThreshold | null) => void;
+}) {
+  const value: ThresholdSelectValue = setting.override ?? 'inherit';
+  return (
+    <div className="px-3 py-2">
+      <label htmlFor={id} className="block text-xs font-medium text-gray-600 mb-1">
+        Alt-text auto-apply threshold
+      </label>
+      <select
+        id={id}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => {
+          const next = e.target.value as ThresholdSelectValue;
+          onChange(next === 'inherit' ? null : next);
+        }}
+        className="w-full px-2 py-1.5 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed"
+      >
+        <option value="inherit">Use tenant default ({THRESHOLD_SHORT_LABELS[setting.tenantDefault]})</option>
+        <option value="OFF">{THRESHOLD_OPTION_LABELS.OFF}</option>
+        <option value="HIGH">{THRESHOLD_OPTION_LABELS.HIGH}</option>
+        <option value="HIGH_MEDIUM">{THRESHOLD_OPTION_LABELS.HIGH_MEDIUM}</option>
+        <option value="NEVER">{THRESHOLD_OPTION_LABELS.NEVER}</option>
+      </select>
+    </div>
+  );
+}
+
+/** altTextReconcile after a threshold save -- held/released/appliedBefore
+ * counts, or (while Auto Mode is running) a note that the reconciliation is
+ * queued for the next round instead of already applied. */
+function reconcileMessage(reconcile: AltTextReconcileSummary): string {
+  if (reconcile.deferred) return 'Saved. Changes apply at the next Auto Mode round.';
+  return `Saved. Held ${reconcile.held}, released ${reconcile.released}, already applied before the change: ${reconcile.appliedBefore}.`;
 }
 
 /**
@@ -227,7 +316,7 @@ function PrintIsbnRow({
   );
 }
 
-export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle }: JobSettingsMenuProps) {
+export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle, onAltTextReconciled }: JobSettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const jobSettingsQuery = useJobSettings(jobId, { enabled: open });
   const updateJobSettings = useUpdateJobSettings(jobId);
@@ -248,6 +337,33 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
     updateJobSettings.mutate(
       { [field]: value },
       { onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update job settings') }
+    );
+  };
+
+  const handleThresholdChange = (value: AltTextAutoApplyThreshold | null) => {
+    updateJobSettings.mutate(
+      { altTextAutoApplyThreshold: value },
+      {
+        onSuccess: (updated) => {
+          const reconcile = updated.altTextReconcile;
+          if (!reconcile) return;
+          toast.success(reconcileMessage(reconcile));
+          // Deferred: nothing actually changed yet (queued for Auto Mode's
+          // next round), and held === released === 0 means no draft's
+          // status changed either -- nothing for the issue cards to show.
+          if (!reconcile.deferred && (reconcile.held > 0 || reconcile.released > 0)) {
+            onAltTextReconciled?.();
+          }
+        },
+        onError: (err) => {
+          const apiError = apiErrorOf(err);
+          toast.error(
+            apiError?.code === 'INVALID_ALT_TEXT_AUTO_APPLY_THRESHOLD'
+              ? (apiError.message || 'Not a valid alt-text auto-apply threshold.')
+              : getErrorMessage(err) || 'Failed to update job settings'
+          );
+        },
+      }
     );
   };
 
@@ -307,6 +423,14 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
                 disabled={updating}
                 onChange={(value) => handleOverrideChange('autoEscalateOnStall', value)}
               />
+              {settings.altTextAutoApplyThreshold && (
+                <ThresholdOverrideRow
+                  id="job-settings-alt-text-threshold"
+                  setting={settings.altTextAutoApplyThreshold}
+                  disabled={updating}
+                  onChange={handleThresholdChange}
+                />
+              )}
               {settings.produceAccessibleEpub && (
                 <>
                   <div className="px-3 py-2 border-t border-b border-gray-100 mt-1">
