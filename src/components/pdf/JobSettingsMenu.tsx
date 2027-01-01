@@ -47,6 +47,17 @@ interface JobSettingsMenuProps {
   generateAcrPending: boolean;
   generateAcrDisabled?: boolean;
   generateAcrDisabledTitle?: string;
+  /**
+   * Called after a threshold save whose altTextReconcile actually held or
+   * released a draft, and wasn't deferred to a running Auto Mode's next
+   * round. The issue cards and AI-action counts on the audit page come from
+   * a separate /ai-analysis fetch (fetchAiSuggestions), not this menu's own
+   * jobSettingsQuery cache -- without this, a draft that just got
+   * auto-applied (or just got held back) wouldn't show up there until some
+   * unrelated refetch. Omitted when held and released are both 0: nothing
+   * actually changed for any draft, so there's nothing to re-fetch.
+   */
+  onAltTextReconciled?: () => void;
 }
 
 type OverrideSelectValue = 'inherit' | 'on' | 'off';
@@ -305,7 +316,7 @@ function PrintIsbnRow({
   );
 }
 
-export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle }: JobSettingsMenuProps) {
+export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle, onAltTextReconciled }: JobSettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const jobSettingsQuery = useJobSettings(jobId, { enabled: open });
   const updateJobSettings = useUpdateJobSettings(jobId);
@@ -334,7 +345,15 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
       { altTextAutoApplyThreshold: value },
       {
         onSuccess: (updated) => {
-          if (updated.altTextReconcile) toast.success(reconcileMessage(updated.altTextReconcile));
+          const reconcile = updated.altTextReconcile;
+          if (!reconcile) return;
+          toast.success(reconcileMessage(reconcile));
+          // Deferred: nothing actually changed yet (queued for Auto Mode's
+          // next round), and held === released === 0 means no draft's
+          // status changed either -- nothing for the issue cards to show.
+          if (!reconcile.deferred && (reconcile.held > 0 || reconcile.released > 0)) {
+            onAltTextReconciled?.();
+          }
         },
         onError: (err) => {
           const apiError = apiErrorOf(err);

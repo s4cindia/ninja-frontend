@@ -229,6 +229,47 @@ describe('JobSettingsMenu', () => {
       );
     });
 
+    it('calls onAltTextReconciled when a non-deferred save held or released a draft, so callers can refresh /ai-analysis', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue({
+        ...settings({ altTextAutoApplyThreshold: { override: 'HIGH', effective: 'HIGH' } }),
+        altTextReconcile: { held: 0, released: 2, appliedBefore: 5, deferred: false },
+      });
+      const onAltTextReconciled = vi.fn();
+      renderMenu({ onAltTextReconciled });
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'HIGH' } });
+
+      await waitFor(() => expect(onAltTextReconciled).toHaveBeenCalledTimes(1));
+    });
+
+    it('does not call onAltTextReconciled when nothing was held or released, or the reconcile was deferred', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      const onAltTextReconciled = vi.fn();
+      renderMenu({ onAltTextReconciled });
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+
+      mockService.updateJobSettings.mockResolvedValueOnce({
+        ...settings({ altTextAutoApplyThreshold: { override: 'OFF', effective: 'OFF' } }),
+        altTextReconcile: { held: 0, released: 0, appliedBefore: 4, deferred: false },
+      });
+      fireEvent.change(select, { target: { value: 'OFF' } });
+      await waitFor(() => expect(select).toHaveValue('OFF'));
+
+      mockService.updateJobSettings.mockResolvedValueOnce({
+        ...settings({ altTextAutoApplyThreshold: { override: 'NEVER', effective: 'NEVER' } }),
+        altTextReconcile: { held: 3, released: 0, appliedBefore: 4, deferred: true },
+      });
+      fireEvent.change(select, { target: { value: 'NEVER' } });
+      await waitFor(() => expect(select).toHaveValue('NEVER'));
+
+      expect(onAltTextReconciled).not.toHaveBeenCalled();
+    });
+
     it('shows a deferred notice instead of counts while the job is running Auto Mode', async () => {
       mockService.getJobSettings.mockResolvedValue(settings());
       mockService.updateJobSettings.mockResolvedValue({
