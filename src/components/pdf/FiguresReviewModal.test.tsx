@@ -629,6 +629,21 @@ describe('FiguresReviewModal alt-text reviews (D7)', () => {
     expect(within(inPdfNow).getByText('Synthetic alt in the PDF')).toBeInTheDocument();
   });
 
+  it('says why a Low confidence draft scored low', async () => {
+    await showReviews([pendingFigure({
+      review: openReview({ cause: 'LOW_CONFIDENCE' }), confidenceReason: 'not grounded in nearby text',
+    })]);
+    expect(screen.getByText('Low confidence: not grounded in nearby text')).toBeInTheDocument();
+  });
+
+  it('shows no reason without one (an older backend), or for another cause', async () => {
+    await showReviews([
+      pendingFigure({ review: openReview({ cause: 'LOW_CONFIDENCE' }) }),
+      pendingFigure({ ref: '21-0', review: openReview({ imageId: 'img_p2_2', cause: 'PARTIAL_REGION' }), confidenceReason: 'image type uncertain' }),
+    ]);
+    expect(screen.queryByText(/^Low confidence: /)).not.toBeInTheDocument();
+  });
+
   it('disables Edit draft when no draft is stored', async () => {
     await showReviews([pendingFigure({ draftShortAlt: null })]);
     expect(screen.getByRole('button', { name: 'Edit draft' })).toBeDisabled();
