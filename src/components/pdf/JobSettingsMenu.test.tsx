@@ -129,6 +129,33 @@ describe('JobSettingsMenu', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
   });
 
+  it('calls onSettingsSaved after a successful override save, so the caller can refresh jobOptions elsewhere on the page', async () => {
+    mockService.getJobSettings.mockResolvedValue(settings());
+    mockService.updateJobSettings.mockResolvedValue(settings({ fullAutoMode: { override: true, effective: true } }));
+    const onSettingsSaved = vi.fn();
+    renderMenu({ onSettingsSaved });
+
+    fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+    const select = await screen.findByLabelText('Full Auto Mode');
+    fireEvent.change(select, { target: { value: 'on' } });
+
+    await waitFor(() => expect(onSettingsSaved).toHaveBeenCalledTimes(1));
+  });
+
+  it('does not call onSettingsSaved when the save fails', async () => {
+    mockService.getJobSettings.mockResolvedValue(settings());
+    mockService.updateJobSettings.mockRejectedValue(new Error('network error'));
+    const onSettingsSaved = vi.fn();
+    renderMenu({ onSettingsSaved });
+
+    fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+    const select = await screen.findByLabelText('Full Auto Mode');
+    fireEvent.change(select, { target: { value: 'off' } });
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(onSettingsSaved).not.toHaveBeenCalled();
+  });
+
   it('still shows the Generate ACR menu item alongside the overrides, unchanged behavior', async () => {
     mockService.getJobSettings.mockResolvedValue(settings());
     const onGenerateAcr = vi.fn();

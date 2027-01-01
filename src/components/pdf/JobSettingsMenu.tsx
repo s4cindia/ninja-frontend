@@ -41,6 +41,16 @@ interface JobSettingsMenuProps {
   generateAcrPending: boolean;
   generateAcrDisabled?: boolean;
   generateAcrDisabledTitle?: string;
+  /**
+   * Called after any of this menu's settings saves successfully (an
+   * override, the EPUB toggle, or either ISBN). The menu only updates its
+   * own jobSettingsQuery cache on success -- jobOptions on the audit page
+   * (JobOptionsCard) is a separate fetch (PdfAuditResultsPage's own
+   * auditResult state, not React Query), so without this it stayed on the
+   * values from page load until the next unrelated refetch or a manual
+   * reload. The caller re-fetches whatever view needs the fresh values.
+   */
+  onSettingsSaved?: () => void;
 }
 
 type OverrideSelectValue = 'inherit' | 'on' | 'off';
@@ -227,7 +237,7 @@ function PrintIsbnRow({
   );
 }
 
-export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle }: JobSettingsMenuProps) {
+export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle, onSettingsSaved }: JobSettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const jobSettingsQuery = useJobSettings(jobId, { enabled: open });
   const updateJobSettings = useUpdateJobSettings(jobId);
@@ -241,19 +251,26 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
     await updateEpubSettings.mutateAsync({ printIsbn: value });
     toast.success(value ? 'Print ISBN saved' : 'Print ISBN cleared');
     if (jobId) await queryClient.invalidateQueries({ queryKey: EPUB_METADATA_KEY(jobId) });
+    onSettingsSaved?.();
   };
   const updating = updateJobSettings.isPending || updateEpubSettings.isPending;
 
   const handleOverrideChange = (field: 'fullAutoMode' | 'autoEscalateOnStall', value: boolean | null) => {
     updateJobSettings.mutate(
       { [field]: value },
-      { onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update job settings') }
+      {
+        onSuccess: () => onSettingsSaved?.(),
+        onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update job settings'),
+      }
     );
   };
 
   const handleEpubChange = (updates: UpdateJobEpubSettingsBody, success?: string) => {
     updateEpubSettings.mutate(updates, {
-      onSuccess: () => { if (success) toast.success(success); },
+      onSuccess: () => {
+        if (success) toast.success(success);
+        onSettingsSaved?.();
+      },
       onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update EPUB settings'),
     });
   };
