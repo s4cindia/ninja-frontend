@@ -99,6 +99,37 @@ export interface JobSettingOverride {
   effective: boolean;
 }
 
+/** Same four values as ninja-backend's AltTextAutoApplyThreshold / the tenant-wide
+ * aiRemediation.altTextAutoApplyThreshold setting (TenantWorkflowSettings.tsx). */
+export type AltTextAutoApplyThreshold = 'OFF' | 'HIGH' | 'HIGH_MEDIUM' | 'NEVER';
+
+/** Same override/tenantDefault/effective shape as JobSettingOverride, for the
+ * four-option enum instead of a boolean -- the GET/PATCH /pdf/:jobId/settings
+ * contract. override is null when this job inherits the tenant default; OFF is an
+ * explicit override, never folded into "inherit". */
+export interface AltTextThresholdOverride {
+  override: AltTextAutoApplyThreshold | null;
+  tenantDefault: AltTextAutoApplyThreshold;
+  effective: AltTextAutoApplyThreshold;
+}
+
+/**
+ * Added to the PATCH /pdf/:jobId/settings response only when
+ * altTextAutoApplyThreshold actually changes -- how many already-held AI alt
+ * drafts were released for auto-apply, how many newly fall below the new
+ * threshold and were held, and how many were already applied before the
+ * change (informational, not reversed). When deferred is true, the job is
+ * currently running Auto Mode and this reconciliation is queued for its next
+ * round rather than applied immediately -- show that to the user instead of
+ * implying it already happened.
+ */
+export interface AltTextReconcileSummary {
+  held: number;
+  released: number;
+  appliedBefore: number;
+  deferred: boolean;
+}
+
 /**
  * GET/PATCH /pdf/:jobId/settings response (ninja-backend#826) -- the
  * visible, editable-any-time home for both Full Auto Mode's and
@@ -124,6 +155,13 @@ export interface JobSettingsResponse {
   produceAccessibleEpub?: JobSettingOverride;
   /** Publisher-supplied EPUB ISBN-13, stored as 13 bare digits; null when not set. */
   epubIsbn?: string | null;
+  /**
+   * Per-job alt-text auto-apply threshold override (ninja-backend M4
+   * #1182). Optional so a backend without this deployed yet still type-checks.
+   */
+  altTextAutoApplyThreshold?: AltTextThresholdOverride;
+  /** Only present on a PATCH response that actually changed altTextAutoApplyThreshold. */
+  altTextReconcile?: AltTextReconcileSummary;
 }
 
 /**
@@ -158,6 +196,9 @@ export interface JobEpubSettingsResponse {
 export interface UpdateJobSettingsBody {
   fullAutoMode?: boolean | null;
   autoEscalateOnStall?: boolean | null;
+  /** null clears the override (back to the tenant default). A bad value gets
+   * 400 INVALID_ALT_TEXT_AUTO_APPLY_THRESHOLD -- the backend's schema is strict. */
+  altTextAutoApplyThreshold?: AltTextAutoApplyThreshold | null;
 }
 
 /**

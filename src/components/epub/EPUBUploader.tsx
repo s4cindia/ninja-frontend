@@ -89,6 +89,14 @@ interface DocumentUploaderProps {
   /** PDF-only: the publisher's EPUB ISBN-13; the backend validates it (400 INVALID_EPUB_ISBN). */
   epubIsbn?: string;
   /**
+   * PDF-only: upload-time override for the alt-text auto-apply threshold
+   * (ninja-backend M4 #1182) -- same "absent means inherit the
+   * tenant default" contract as fullAutoMode/autoEscalateOnStall above, just
+   * a four-option enum instead of a boolean. The backend rejects anything
+   * else with 400 INVALID_ALT_TEXT_AUTO_APPLY_THRESHOLD.
+   */
+  altTextAutoApplyThreshold?: 'OFF' | 'HIGH' | 'HIGH_MEDIUM' | 'NEVER';
+  /**
    * When set, the upload can't start (button disabled with this text, no
    * auto-upload): e.g. the page's EPUB ISBN field holds a typo, which would
    * otherwise only be refused after the whole file was sent.
@@ -132,6 +140,7 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
   fullQC,
   produceAccessibleEpub,
   epubIsbn,
+  altTextAutoApplyThreshold,
   uploadBlockedReason,
 }) => {
   const [state, setState] = useState<UploadState>('idle');
@@ -394,7 +403,7 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
         },
         endpoint.directUpload,
         (assigneeUserId || fullAutoMode !== undefined || autoEscalateOnStall !== undefined || fullQC !== undefined
-          || produceAccessibleEpub !== undefined || epubIsbn)
+          || produceAccessibleEpub !== undefined || epubIsbn || altTextAutoApplyThreshold !== undefined)
           ? {
               ...(assigneeUserId ? { assigneeUserId } : {}),
               ...(fullAutoMode !== undefined ? { fullAutoMode: String(fullAutoMode) } : {}),
@@ -402,6 +411,7 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
               ...(fullQC !== undefined ? { fullQC: String(fullQC) } : {}),
               ...(produceAccessibleEpub !== undefined ? { produceAccessibleEpub: String(produceAccessibleEpub) } : {}),
               ...(epubIsbn ? { epubIsbn } : {}),
+              ...(altTextAutoApplyThreshold !== undefined ? { altTextAutoApplyThreshold } : {}),
             }
           : undefined
       );
@@ -430,6 +440,7 @@ const DocumentUploader: React.FC<DocumentUploaderProps> = ({
           ...(fullQC !== undefined ? { fullQC } : {}),
           ...(produceAccessibleEpub !== undefined ? { produceAccessibleEpub } : {}),
           ...(epubIsbn ? { epubIsbn } : {}),
+          ...(altTextAutoApplyThreshold !== undefined ? { altTextAutoApplyThreshold } : {}),
         });
         const responseData = response.data.data || response.data;
         jobId = responseData.jobId || responseData.id;

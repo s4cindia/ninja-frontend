@@ -458,6 +458,61 @@ describe('DocumentUploader upload progress', () => {
     );
   });
 
+  it('threads altTextAutoApplyThreshold into uploadService.uploadFile as a plain string extra field, for the direct-upload fallback path', async () => {
+    mockUploadService.uploadFile.mockResolvedValue({
+      uploadMethod: 'direct',
+      jobId: 'job-996',
+    } as Awaited<ReturnType<typeof uploadService.uploadFile>>);
+
+    render(
+      <DocumentUploader
+        acceptedFileTypes={['pdf']}
+        endpoints={{ pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } }}
+        altTextAutoApplyThreshold="HIGH_MEDIUM"
+        onJobCreated={vi.fn()}
+      />
+    );
+
+    await selectFileAndStartUpload(pdfFile('alt-threshold.pdf', 1024));
+
+    await waitFor(() => expect(mockUploadService.uploadFile).toHaveBeenCalled());
+    expect(mockUploadService.uploadFile).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      '/pdf/audit-upload',
+      { altTextAutoApplyThreshold: 'HIGH_MEDIUM' }
+    );
+  });
+
+  it('includes altTextAutoApplyThreshold in the auditFile body for the presigned-S3 upload path, alongside fullAutoMode', async () => {
+    mockUploadService.uploadFile.mockResolvedValue({
+      uploadMethod: 's3',
+      fileId: 'file-125',
+      fileKey: 'file-125',
+    } as Awaited<ReturnType<typeof uploadService.uploadFile>>);
+    mockApiPost.mockResolvedValue({ data: { data: { jobId: 'job-557' } } });
+
+    render(
+      <DocumentUploader
+        acceptedFileTypes={['pdf']}
+        endpoints={{ pdf: { directUpload: '/pdf/audit-upload', auditFile: '/pdf/audit-file' } }}
+        fullAutoMode={true}
+        altTextAutoApplyThreshold="OFF"
+        onJobCreated={vi.fn()}
+      />
+    );
+
+    await selectFileAndStartUpload(pdfFile('alt-threshold-s3.pdf', 1024));
+
+    await waitFor(() =>
+      expect(mockApiPost).toHaveBeenCalledWith('/pdf/audit-file', {
+        fileId: 'file-125',
+        fullAutoMode: true,
+        altTextAutoApplyThreshold: 'OFF',
+      })
+    );
+  });
+
   it('threads fullQC into uploadService.uploadFile as a stringified extra field, for the direct-upload fallback path', async () => {
     mockUploadService.uploadFile.mockResolvedValue({
       uploadMethod: 'direct',
