@@ -443,6 +443,9 @@ function FigureEditRow({
               <Badge variant={reviewPending ? 'warning' : 'default'} size="sm">{reviewCauseLabel(review.cause)}</Badge>
               {review.openedAt && <span className="text-gray-500">Opened {formatRelativeTime(review.openedAt)}</span>}
             </div>
+            {review.cause === 'LOW_CONFIDENCE' && figure.confidenceReason && (
+              <p className="text-gray-700">Low confidence: {figure.confidenceReason}</p>
+            )}
 
             {reviewPending ? (
               <>

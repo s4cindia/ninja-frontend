@@ -121,6 +121,13 @@ export interface FigureAltReviewItem {
    * recorded. Optional only so a response from a backend without it still
    * reads as "no review". */
   review?: FigureReviewState | null;
+  /**
+   * Why the figure's AI alt draft scored as it did (ninja-backend's
+   * confidence score), e.g. "not grounded in nearby text". Null when the
+   * draft was not scored or nothing pulled it down; absent on an older
+   * backend.
+   */
+  confidenceReason?: string | null;
   flags: FigureAltReviewFlags;
   lastEditedBy: string | null;
   lastEditedAt: string | null;
