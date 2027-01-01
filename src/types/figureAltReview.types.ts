@@ -37,6 +37,12 @@ export type AltTextReviewCause =
   | 'PATH_ONLY'
   | 'NESTED_ARTIFACT_DRAWING'
   | 'LOW_CONFIDENCE'
+  | 'NEEDS_EXPERT'
+  | 'NOT_GROUNDED'
+  | 'OVER_LENGTH'
+  | 'SAFETY_BLOCKED'
+  | 'DRAFT_FAILED'
+  | 'LONG_DESCRIPTION_REVIEW'
   | 'OTHER';
 
 /** 'kept'/'dismissed' come from the decision endpoint; 'applied'/'edited'
@@ -81,6 +87,12 @@ export const REVIEW_CAUSE_LABELS: Record<AltTextReviewCause, string> = {
   PATH_ONLY: 'Drawn shapes only, no image',
   NESTED_ARTIFACT_DRAWING: 'Drawing sits inside an artifact',
   LOW_CONFIDENCE: 'Low confidence',
+  NEEDS_EXPERT: 'Needs a subject expert',
+  NOT_GROUNDED: 'Not grounded in nearby text',
+  OVER_LENGTH: 'Too long',
+  SAFETY_BLOCKED: 'Blocked by content filter',
+  DRAFT_FAILED: 'Draft failed',
+  LONG_DESCRIPTION_REVIEW: 'Long description waiting for acceptance',
   OTHER: 'Held for review',
 };
 
