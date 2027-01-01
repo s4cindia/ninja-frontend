@@ -3,12 +3,12 @@
  *
  * Read-only "Job options" summary for the audit page -- the options
  * actually in effect for this job (Full Auto Mode, auto-escalate on
- * stall, Accessible EPUB, contrast/link auto-apply), from GET /pdf/:jobId/
- * audit-result's jobOptions (pdf.controller.ts). Override-editing lives in
- * JobSettingsMenu; this is just the at-a-glance record, same numbers --
- * also what ends up in the downloaded JSON report, since that's just
- * auditResult serialized (handleDownloadReport in PdfAuditResultsPage.tsx).
- * altTextAutoApplyThreshold joins this card once M4 (ninja-backend) merges.
+ * stall, Accessible EPUB, contrast/link auto-apply, alt-text auto-apply
+ * threshold), from GET /pdf/:jobId/audit-result's jobOptions
+ * (pdf.controller.ts). Override-editing lives in JobSettingsMenu; this is
+ * just the at-a-glance record, same numbers -- also what ends up in the
+ * downloaded JSON report, since that's just auditResult serialized
+ * (handleDownloadReport in PdfAuditResultsPage.tsx).
  */
 
 import { Card, CardContent } from '@/components/ui/Card';
@@ -27,6 +27,17 @@ function modeLabel(mode: string | undefined): string {
   return MODE_LABELS[mode] ?? mode;
 }
 
+const THRESHOLD_LABELS: Record<string, string> = {
+  OFF: 'Off',
+  HIGH: 'High only',
+  HIGH_MEDIUM: 'High and medium',
+  NEVER: 'Never',
+};
+
+function thresholdLabel(value: string): string {
+  return THRESHOLD_LABELS[value] ?? value;
+}
+
 function OptionRow({ label, enabled, tenantDefault }: { label: string; enabled: boolean; tenantDefault: boolean }) {
   return (
     <div className="flex items-center justify-between py-1 text-sm">
@@ -40,7 +51,7 @@ function OptionRow({ label, enabled, tenantDefault }: { label: string; enabled: 
 }
 
 export function JobOptionsCard({ jobOptions }: { jobOptions: JobOptions }) {
-  const { fullAutoMode, autoEscalateOnStall, produceAccessibleEpub, contrastAndLinkAutoApply } = jobOptions;
+  const { fullAutoMode, autoEscalateOnStall, produceAccessibleEpub, contrastAndLinkAutoApply, altTextAutoApplyThreshold } = jobOptions;
   const { firstPass, lastPass } = contrastAndLinkAutoApply;
 
   return (
@@ -69,6 +80,17 @@ export function JobOptionsCard({ jobOptions }: { jobOptions: JobOptions }) {
           ) : (
             <span className="ml-2 text-gray-400">Not yet analyzed</span>
           )}
+        </div>
+        <div className="flex items-center justify-between py-1 text-sm">
+          <span className="text-gray-600">Alt-text auto-apply threshold</span>
+          <span className="font-medium text-gray-900">
+            {thresholdLabel(altTextAutoApplyThreshold.effective)}
+            <span className="font-normal text-gray-400">
+              {altTextAutoApplyThreshold.override === null
+                ? ` (inherited, tenant default: ${thresholdLabel(altTextAutoApplyThreshold.tenantDefault)})`
+                : ` (override, tenant default: ${thresholdLabel(altTextAutoApplyThreshold.tenantDefault)})`}
+            </span>
+          </span>
         </div>
       </CardContent>
     </Card>
