@@ -48,6 +48,16 @@ interface JobSettingsMenuProps {
   generateAcrDisabled?: boolean;
   generateAcrDisabledTitle?: string;
   /**
+   * Called after any of this menu's settings saves successfully (an
+   * override, the EPUB toggle, or either ISBN). The menu only updates its
+   * own jobSettingsQuery cache on success -- jobOptions on the audit page
+   * (JobOptionsCard) is a separate fetch (PdfAuditResultsPage's own
+   * auditResult state, not React Query), so without this it stayed on the
+   * values from page load until the next unrelated refetch or a manual
+   * reload. The caller re-fetches whatever view needs the fresh values.
+   */
+  onSettingsSaved?: () => void;
+  /**
    * Called after a threshold save whose altTextReconcile actually held or
    * released a draft, and wasn't deferred to a running Auto Mode's next
    * round. The issue cards and AI-action counts on the audit page come from
@@ -316,7 +326,7 @@ function PrintIsbnRow({
   );
 }
 
-export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle, onAltTextReconciled }: JobSettingsMenuProps) {
+export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, generateAcrDisabled, generateAcrDisabledTitle, onSettingsSaved, onAltTextReconciled }: JobSettingsMenuProps) {
   const [open, setOpen] = useState(false);
   const jobSettingsQuery = useJobSettings(jobId, { enabled: open });
   const updateJobSettings = useUpdateJobSettings(jobId);
@@ -330,13 +340,17 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
     await updateEpubSettings.mutateAsync({ printIsbn: value });
     toast.success(value ? 'Print ISBN saved' : 'Print ISBN cleared');
     if (jobId) await queryClient.invalidateQueries({ queryKey: EPUB_METADATA_KEY(jobId) });
+    onSettingsSaved?.();
   };
   const updating = updateJobSettings.isPending || updateEpubSettings.isPending;
 
   const handleOverrideChange = (field: 'fullAutoMode' | 'autoEscalateOnStall', value: boolean | null) => {
     updateJobSettings.mutate(
       { [field]: value },
-      { onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update job settings') }
+      {
+        onSuccess: () => onSettingsSaved?.(),
+        onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update job settings'),
+      }
     );
   };
 
@@ -345,6 +359,12 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
       { altTextAutoApplyThreshold: value },
       {
         onSuccess: (updated) => {
+          // Codex/CodeRabbit finding: the threshold itself is part of
+          // jobOptions (the audit page's Job options card and the
+          // downloaded report), so every successful save -- deferred or
+          // not, with or without reconcile data -- must refresh it, same
+          // as handleOverrideChange/handleEpubChange/savePrintIsbn below.
+          onSettingsSaved?.();
           const reconcile = updated.altTextReconcile;
           if (!reconcile) return;
           toast.success(reconcileMessage(reconcile));
@@ -369,7 +389,10 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
 
   const handleEpubChange = (updates: UpdateJobEpubSettingsBody, success?: string) => {
     updateEpubSettings.mutate(updates, {
-      onSuccess: () => { if (success) toast.success(success); },
+      onSuccess: () => {
+        if (success) toast.success(success);
+        onSettingsSaved?.();
+      },
       onError: (err) => toast.error(getErrorMessage(err) || 'Failed to update EPUB settings'),
     });
   };

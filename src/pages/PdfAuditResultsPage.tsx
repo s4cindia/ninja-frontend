@@ -67,6 +67,7 @@ import {
 import { useAuthStore } from '@/stores/auth.store';
 import { tenantConfigService } from '@/services/tenant-config.service';
 import { JobSettingsMenu } from '@/components/pdf/JobSettingsMenu';
+import { JobOptionsCard } from '@/components/pdf/JobOptionsCard';
 import { isMatterhornIssue, getMatterhornCheckpoint } from '@/utils/matterhorn';
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -2048,6 +2049,7 @@ export const PdfAuditResultsPage: React.FC = () => {
               generateAcrPending={autoTagInfo?.postRemediationStatus === 'pending'}
               generateAcrDisabled={autoTagInfo?.postRemediationStatus === 'pending'}
               generateAcrDisabledTitle={autoTagInfo?.postRemediationStatus === 'pending' ? 'Validating fixes — please wait…' : undefined}
+              onSettingsSaved={fetchAuditResult}
               onAltTextReconciled={fetchAiSuggestions}
             />
             <Button
@@ -2106,6 +2108,8 @@ export const PdfAuditResultsPage: React.FC = () => {
         manualReauditDetail={manualReauditDetail}
         manualReauditDetailCapturedAt={manualReauditDetailCapturedAt}
       />
+
+      {auditResult.jobOptions && <JobOptionsCard jobOptions={auditResult.jobOptions} />}
 
       {autoModeStatusQuery.data && autoModeStatusQuery.data.autoStatus !== null && (
         <AutoModeStatusCard

@@ -208,6 +208,35 @@ export interface PdfAuditResult {
    * isOwner/teamReviews.
    */
   reviewBlocked?: boolean;
+  /**
+   * Job options recorded at upload, read-only -- always present alongside
+   * isOwner/teamReviews (see pdf.controller.ts's getAuditResult). The
+   * boolean options and altTextAutoApplyThreshold use the same
+   * override/tenantDefault/effective shape as GET /pdf/:jobId/settings
+   * (Theme F's contract) -- though the job-level threshold override isn't
+   * wired into the analysis pass or that settings endpoint yet, so
+   * "effective" here is this endpoint's own override-over-default read.
+   * Contrast/link auto-apply have no per-job override field, so firstPass
+   * is the upload-time analysis's own modes and lastPass is only set when
+   * a later pass changed it (auto-escalate, a tenant-config change mid-job).
+   */
+  jobOptions?: {
+    fullAutoMode: JobOptionOverride<boolean>;
+    autoEscalateOnStall: JobOptionOverride<boolean>;
+    produceAccessibleEpub: JobOptionOverride<boolean>;
+    contrastAndLinkAutoApply: {
+      firstPass: { colorContrastMode?: string; linkTextMode?: string } | null;
+      lastPass: { colorContrastMode?: string; linkTextMode?: string } | null;
+    };
+    altTextAutoApplyThreshold: JobOptionOverride<'OFF' | 'HIGH' | 'HIGH_MEDIUM' | 'NEVER'>;
+  };
+}
+
+/** override/tenantDefault/effective triple shared by every per-job option override. */
+export interface JobOptionOverride<T> {
+  override: T | null;
+  tenantDefault: T;
+  effective: T;
 }
 
 /**
