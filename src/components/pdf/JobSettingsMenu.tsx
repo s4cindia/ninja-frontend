@@ -359,6 +359,12 @@ export function JobSettingsMenu({ jobId, onGenerateAcr, generateAcrPending, gene
       { altTextAutoApplyThreshold: value },
       {
         onSuccess: (updated) => {
+          // Codex/CodeRabbit finding: the threshold itself is part of
+          // jobOptions (the audit page's Job options card and the
+          // downloaded report), so every successful save -- deferred or
+          // not, with or without reconcile data -- must refresh it, same
+          // as handleOverrideChange/handleEpubChange/savePrintIsbn below.
+          onSettingsSaved?.();
           const reconcile = updated.altTextReconcile;
           if (!reconcile) return;
           toast.success(reconcileMessage(reconcile));

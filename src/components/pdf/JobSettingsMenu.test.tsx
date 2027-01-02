@@ -327,6 +327,59 @@ describe('JobSettingsMenu', () => {
       expect(toast.success).not.toHaveBeenCalled();
     });
 
+    // Codex/CodeRabbit finding: the threshold itself is part of jobOptions
+    // (the audit page's Job options card and the downloaded report), so it
+    // must refresh on every successful threshold save -- deferred or not,
+    // with or without reconcile data -- same as every other field this menu
+    // saves.
+    it('calls onSettingsSaved after a non-deferred threshold save that held or released a draft', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue({
+        ...settings({ altTextAutoApplyThreshold: { override: 'HIGH', effective: 'HIGH' } }),
+        altTextReconcile: { held: 0, released: 2, appliedBefore: 5, deferred: false },
+      });
+      const onSettingsSaved = vi.fn();
+      renderMenu({ onSettingsSaved });
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'HIGH' } });
+
+      await waitFor(() => expect(onSettingsSaved).toHaveBeenCalledTimes(1));
+    });
+
+    it('calls onSettingsSaved after a deferred threshold save, even though onAltTextReconciled is not called', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue({
+        ...settings({ altTextAutoApplyThreshold: { override: 'NEVER', effective: 'NEVER' } }),
+        altTextReconcile: { held: 0, released: 0, appliedBefore: 0, deferred: true },
+      });
+      const onSettingsSaved = vi.fn();
+      const onAltTextReconciled = vi.fn();
+      renderMenu({ onSettingsSaved, onAltTextReconciled });
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'NEVER' } });
+
+      await waitFor(() => expect(onSettingsSaved).toHaveBeenCalledTimes(1));
+      expect(onAltTextReconciled).not.toHaveBeenCalled();
+    });
+
+    it('calls onSettingsSaved even when the save response has no altTextReconcile at all', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue(settings({ altTextAutoApplyThreshold: { override: 'OFF', effective: 'OFF' } }));
+      const onSettingsSaved = vi.fn();
+      renderMenu({ onSettingsSaved });
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'OFF' } });
+
+      await waitFor(() => expect(select).toHaveValue('OFF'));
+      expect(onSettingsSaved).toHaveBeenCalledTimes(1);
+    });
+
     it('shows the server message for a 400 INVALID_ALT_TEXT_AUTO_APPLY_THRESHOLD, not the generic failure toast', async () => {
       mockService.getJobSettings.mockResolvedValue(settings());
       mockService.updateJobSettings.mockRejectedValue(
