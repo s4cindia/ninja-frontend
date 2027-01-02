@@ -2050,6 +2050,7 @@ export const PdfAuditResultsPage: React.FC = () => {
               generateAcrDisabled={autoTagInfo?.postRemediationStatus === 'pending'}
               generateAcrDisabledTitle={autoTagInfo?.postRemediationStatus === 'pending' ? 'Validating fixes — please wait…' : undefined}
               onSettingsSaved={fetchAuditResult}
+              onAltTextReconciled={fetchAiSuggestions}
             />
             <Button
               variant="outline"

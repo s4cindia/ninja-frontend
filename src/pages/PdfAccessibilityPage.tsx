@@ -12,6 +12,16 @@ import { useAuthStore } from '@/stores/auth.store';
 import { useTeamExecutives } from '@/hooks/useTeamExecutives';
 import type { TeamExecutive } from '@/services/team.service';
 import type { AuditSummary } from '@/types/audit.types';
+import type { AltTextAutoApplyThreshold } from '@/types/pdfAutoMode.types';
+
+/** Same four option labels as TenantWorkflowSettings.tsx's / JobSettingsMenu.tsx's
+ * own threshold selects, so every threshold control in the app reads identically. */
+const ALT_TEXT_THRESHOLD_LABELS: Record<AltTextAutoApplyThreshold, string> = {
+  OFF: 'Off — apply all drafts not held for another reason',
+  HIGH: 'High only — 90% confidence or more',
+  HIGH_MEDIUM: 'High and medium — 70% confidence or more',
+  NEVER: 'Never — hold every AI draft for review',
+};
 
 export const PdfAccessibilityPage: React.FC = () => {
   const navigate = useNavigate();
@@ -37,6 +47,13 @@ export const PdfAccessibilityPage: React.FC = () => {
   // EPUB-from-certified-PDF: same "checking only ever opts in" contract.
   // Can also be switched on later from the job's Settings menu.
   const [produceAccessibleEpub, setProduceAccessibleEpub] = useState(false);
+  // Alt-text auto-apply threshold (ninja-backend M4 #1182) -- '' is
+  // "Inherit from tenant", same "absent means inherit" contract as the
+  // checkboxes above, just a four-option enum instead of a boolean. OFF is
+  // its own explicit choice here, never the same as leaving this at
+  // "Inherit from tenant". Can also be changed later from the job's
+  // Settings menu.
+  const [altTextAutoApplyThreshold, setAltTextAutoApplyThreshold] = useState<AltTextAutoApplyThreshold | ''>('');
   // Optional here (it can be added later in Settings); a typo blocks the
   // upload rather than being refused after the whole file was sent.
   const [epubIsbn, setEpubIsbn] = useState('');
@@ -168,6 +185,24 @@ export const PdfAccessibilityPage: React.FC = () => {
               Auto-escalate on stall (for this file)
             </span>
           </div>
+          <div>
+            <label htmlFor="pdf-alt-text-threshold" className="block text-sm font-medium text-gray-700 mb-1">
+              Alt-text auto-apply threshold
+            </label>
+            <select
+              id="pdf-alt-text-threshold"
+              value={altTextAutoApplyThreshold}
+              onChange={(e) => setAltTextAutoApplyThreshold(e.target.value as AltTextAutoApplyThreshold | '')}
+              className="w-full max-w-xs rounded-md border border-gray-300 px-3 py-2 text-sm text-gray-900"
+              title="Which AI-drafted alt text is applied without a person for this file. Leave at 'Inherit from tenant' to use your tenant's own default instead. Can also be changed later from the job's Settings menu."
+            >
+              <option value="">Inherit from tenant</option>
+              <option value="OFF">{ALT_TEXT_THRESHOLD_LABELS.OFF}</option>
+              <option value="HIGH">{ALT_TEXT_THRESHOLD_LABELS.HIGH}</option>
+              <option value="HIGH_MEDIUM">{ALT_TEXT_THRESHOLD_LABELS.HIGH_MEDIUM}</option>
+              <option value="NEVER">{ALT_TEXT_THRESHOLD_LABELS.NEVER}</option>
+            </select>
+          </div>
           <div className="flex items-center gap-1.5 text-sm text-gray-700 select-none">
             <Checkbox
               checked={fullQC}
@@ -236,6 +271,7 @@ export const PdfAccessibilityPage: React.FC = () => {
             fullQC={fullQC || undefined}
             produceAccessibleEpub={produceAccessibleEpub || undefined}
             epubIsbn={epubIsbnNormalized ?? undefined}
+            altTextAutoApplyThreshold={altTextAutoApplyThreshold || undefined}
             uploadBlockedReason={epubIsbnInvalid ? 'Fix the EPUB ISBN (or clear it) to upload.' : undefined}
           />
         </CardContent>

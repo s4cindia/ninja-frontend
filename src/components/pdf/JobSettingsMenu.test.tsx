@@ -8,6 +8,7 @@ import { epubFromPdfService } from '@/services/epub-from-pdf.service';
 import { metadataState } from './epub/testFixtures';
 import { SYNTHETIC_ISBN_A, SYNTHETIC_ISBN_B, withWrongCheckDigit } from '@/test/synthetic-isbn';
 import { AxiosError, AxiosHeaders } from 'axios';
+import type { AltTextAutoApplyThreshold } from '@/types/pdfAutoMode.types';
 
 vi.mock('@/services/pdfAutoMode.service', () => ({
   pdfAutoModeService: { getJobSettings: vi.fn(), updateJobSettings: vi.fn(), updateJobEpubSettings: vi.fn() },
@@ -43,11 +44,26 @@ function settings(overrides: {
   fullAutoMode?: Partial<{ override: boolean | null; tenantDefault: boolean; effective: boolean }>;
   autoEscalateOnStall?: Partial<{ override: boolean | null; tenantDefault: boolean; effective: boolean }>;
   fullQC?: Partial<{ override: boolean | null; tenantDefault: boolean; effective: boolean }>;
+  altTextAutoApplyThreshold?: Partial<{
+    override: AltTextAutoApplyThreshold | null;
+    tenantDefault: AltTextAutoApplyThreshold;
+    effective: AltTextAutoApplyThreshold;
+  }> | null;
 } = {}) {
   return {
     fullAutoMode: { override: null, tenantDefault: false, effective: false, ...overrides.fullAutoMode },
     autoEscalateOnStall: { override: null, tenantDefault: false, effective: false, ...overrides.autoEscalateOnStall },
     fullQC: { override: null, tenantDefault: false, effective: false, ...overrides.fullQC },
+    ...(overrides.altTextAutoApplyThreshold === null
+      ? {}
+      : {
+          altTextAutoApplyThreshold: {
+            override: null,
+            tenantDefault: 'OFF' as AltTextAutoApplyThreshold,
+            effective: 'OFF' as AltTextAutoApplyThreshold,
+            ...overrides.altTextAutoApplyThreshold,
+          },
+        }),
   };
 }
 
@@ -175,6 +191,171 @@ describe('JobSettingsMenu', () => {
 
     expect(screen.queryByLabelText('Full Auto Mode')).not.toBeInTheDocument();
     expect(mockService.getJobSettings).not.toHaveBeenCalled();
+  });
+
+  describe('Alt-text auto-apply threshold', () => {
+    it('shows "Use tenant default" with the resolved tenant value when override is null', async () => {
+      mockService.getJobSettings.mockResolvedValue(
+        settings({ altTextAutoApplyThreshold: { override: null, tenantDefault: 'HIGH_MEDIUM' } })
+      );
+      renderMenu();
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      expect(select).toHaveValue('inherit');
+      expect(screen.getByText('Use tenant default (High and medium)')).toBeInTheDocument();
+    });
+
+    it('shows OFF as its own explicit value, distinct from inherit', async () => {
+      mockService.getJobSettings.mockResolvedValue(
+        settings({ altTextAutoApplyThreshold: { override: 'OFF', tenantDefault: 'HIGH' } })
+      );
+      renderMenu();
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      expect(select).toHaveValue('OFF');
+    });
+
+    it('calls updateJobSettings with the picked option, and null for "Use tenant default"', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue(
+        settings({ altTextAutoApplyThreshold: { override: 'HIGH', tenantDefault: 'OFF', effective: 'HIGH' } })
+      );
+      renderMenu();
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+
+      fireEvent.change(select, { target: { value: 'HIGH' } });
+
+      await waitFor(() => expect(mockService.updateJobSettings).toHaveBeenCalledWith('job-1', { altTextAutoApplyThreshold: 'HIGH' }));
+      await waitFor(() => expect(select).toHaveValue('HIGH'));
+
+      fireEvent.change(select, { target: { value: 'inherit' } });
+
+      await waitFor(() => expect(mockService.updateJobSettings).toHaveBeenCalledWith('job-1', { altTextAutoApplyThreshold: null }));
+    });
+
+    it('shows the held/released/appliedBefore counts after a save that changed the threshold', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue({
+        ...settings({ altTextAutoApplyThreshold: { override: 'HIGH', effective: 'HIGH' } }),
+        altTextReconcile: { held: 3, released: 1, appliedBefore: 12, deferred: false },
+      });
+      renderMenu();
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'HIGH' } });
+
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith('Saved. Held 3, released 1, already applied before the change: 12.')
+      );
+    });
+
+    it('calls onAltTextReconciled when a non-deferred save held or released a draft, so callers can refresh /ai-analysis', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue({
+        ...settings({ altTextAutoApplyThreshold: { override: 'HIGH', effective: 'HIGH' } }),
+        altTextReconcile: { held: 0, released: 2, appliedBefore: 5, deferred: false },
+      });
+      const onAltTextReconciled = vi.fn();
+      renderMenu({ onAltTextReconciled });
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'HIGH' } });
+
+      await waitFor(() => expect(onAltTextReconciled).toHaveBeenCalledTimes(1));
+    });
+
+    it('does not call onAltTextReconciled when nothing was held or released, or the reconcile was deferred', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      const onAltTextReconciled = vi.fn();
+      renderMenu({ onAltTextReconciled });
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+
+      mockService.updateJobSettings.mockResolvedValueOnce({
+        ...settings({ altTextAutoApplyThreshold: { override: 'OFF', effective: 'OFF' } }),
+        altTextReconcile: { held: 0, released: 0, appliedBefore: 4, deferred: false },
+      });
+      fireEvent.change(select, { target: { value: 'OFF' } });
+      await waitFor(() => expect(select).toHaveValue('OFF'));
+
+      mockService.updateJobSettings.mockResolvedValueOnce({
+        ...settings({ altTextAutoApplyThreshold: { override: 'NEVER', effective: 'NEVER' } }),
+        altTextReconcile: { held: 3, released: 0, appliedBefore: 4, deferred: true },
+      });
+      fireEvent.change(select, { target: { value: 'NEVER' } });
+      await waitFor(() => expect(select).toHaveValue('NEVER'));
+
+      expect(onAltTextReconciled).not.toHaveBeenCalled();
+    });
+
+    it('shows a deferred notice instead of counts while the job is running Auto Mode', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue({
+        ...settings({ altTextAutoApplyThreshold: { override: 'NEVER', effective: 'NEVER' } }),
+        altTextReconcile: { held: 0, released: 0, appliedBefore: 0, deferred: true },
+      });
+      renderMenu();
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'NEVER' } });
+
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith('Saved. Changes apply at the next Auto Mode round.')
+      );
+    });
+
+    it('shows no toast when the save does not change the threshold (no altTextReconcile in the response)', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockResolvedValue(settings({ altTextAutoApplyThreshold: { override: 'OFF', effective: 'OFF' } }));
+      renderMenu();
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'OFF' } });
+
+      await waitFor(() => expect(select).toHaveValue('OFF'));
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('shows the server message for a 400 INVALID_ALT_TEXT_AUTO_APPLY_THRESHOLD, not the generic failure toast', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings());
+      mockService.updateJobSettings.mockRejectedValue(
+        new AxiosError('Request failed', '400', undefined, undefined, {
+          status: 400,
+          statusText: 'Bad Request',
+          headers: new AxiosHeaders(),
+          config: { headers: new AxiosHeaders() },
+          data: { error: { code: 'INVALID_ALT_TEXT_AUTO_APPLY_THRESHOLD', message: 'Not a valid alt-text auto-apply threshold.' } },
+        })
+      );
+      renderMenu();
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      const select = await screen.findByLabelText('Alt-text auto-apply threshold');
+      fireEvent.change(select, { target: { value: 'HIGH' } });
+
+      await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Not a valid alt-text auto-apply threshold.'));
+    });
+
+    it('does not render the threshold select against an older backend that omits it', async () => {
+      mockService.getJobSettings.mockResolvedValue(settings({ altTextAutoApplyThreshold: null }));
+      renderMenu();
+
+      fireEvent.click(screen.getByRole('button', { name: /settings/i }));
+      await screen.findByLabelText('Full Auto Mode');
+
+      expect(screen.queryByLabelText('Alt-text auto-apply threshold')).not.toBeInTheDocument();
+    });
   });
 
   describe('Accessible EPUB section', () => {

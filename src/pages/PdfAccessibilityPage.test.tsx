@@ -25,7 +25,7 @@ vi.mock('@/services/team.service', () => ({
 const mockListTeamExecutives = vi.mocked(teamService.listTeamExecutives);
 
 vi.mock('@/components/epub/EPUBUploader', () => ({
-  DocumentUploader: ({ onUploadComplete, onJobCreated, onError, acceptedFileTypes, endpoints, assigneeUserId, fullAutoMode, autoEscalateOnStall, fullQC, produceAccessibleEpub, epubIsbn, uploadBlockedReason }: {
+  DocumentUploader: ({ onUploadComplete, onJobCreated, onError, acceptedFileTypes, endpoints, assigneeUserId, fullAutoMode, autoEscalateOnStall, fullQC, produceAccessibleEpub, epubIsbn, altTextAutoApplyThreshold, uploadBlockedReason }: {
     onUploadComplete: (summary: { jobId: string }) => void;
     onJobCreated?: (jobId: string) => void;
     onError: (error: string) => void;
@@ -37,6 +37,7 @@ vi.mock('@/components/epub/EPUBUploader', () => ({
     fullQC?: boolean;
     produceAccessibleEpub?: boolean;
     epubIsbn?: string;
+    altTextAutoApplyThreshold?: string;
     uploadBlockedReason?: string;
   }) => (
     <div data-testid="document-uploader">
@@ -48,6 +49,7 @@ vi.mock('@/components/epub/EPUBUploader', () => ({
       <div>Full QC: {fullQC === undefined ? '(unset)' : String(fullQC)}</div>
       <div>Produce EPUB: {produceAccessibleEpub === undefined ? '(unset)' : String(produceAccessibleEpub)}</div>
       <div>EPUB ISBN: {epubIsbn ?? '(unset)'}</div>
+      <div>Alt-text auto-apply threshold: {altTextAutoApplyThreshold ?? '(unset)'}</div>
       <div>Upload blocked: {uploadBlockedReason ?? '(no)'}</div>
       <button onClick={() => onUploadComplete({ jobId: 'test-job-123' })}>
         Upload Success
@@ -482,6 +484,32 @@ describe('PdfAccessibilityPage', () => {
 
       await user.click(checkbox);
       expect(screen.getByText('Full QC: (unset)')).toBeInTheDocument();
+    });
+  });
+
+  describe('Alt-text auto-apply threshold select', () => {
+    it('defaults to Inherit from tenant, and omits the field entirely (not empty) from the uploader', () => {
+      renderPage();
+
+      const select = screen.getByLabelText('Alt-text auto-apply threshold');
+      expect(select).toHaveValue('');
+      expect(screen.getByText('Alt-text auto-apply threshold: (unset)')).toBeInTheDocument();
+    });
+
+    it('passes each explicit option through to the uploader, and back to unset at Inherit from tenant', async () => {
+      const user = userEvent.setup();
+      renderPage();
+
+      const select = screen.getByLabelText('Alt-text auto-apply threshold');
+
+      await user.selectOptions(select, 'OFF');
+      expect(screen.getByText('Alt-text auto-apply threshold: OFF')).toBeInTheDocument();
+
+      await user.selectOptions(select, 'HIGH_MEDIUM');
+      expect(screen.getByText('Alt-text auto-apply threshold: HIGH_MEDIUM')).toBeInTheDocument();
+
+      await user.selectOptions(select, 'Inherit from tenant');
+      expect(screen.getByText('Alt-text auto-apply threshold: (unset)')).toBeInTheDocument();
     });
   });
 
